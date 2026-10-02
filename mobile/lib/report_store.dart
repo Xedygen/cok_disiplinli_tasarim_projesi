@@ -50,6 +50,26 @@ class ReportStore {
     return hash;
   }
 
+  /// Moves a recorded video next to the reports and returns its file name and
+  /// SHA-256, which go into the report body so the video is covered by the chain.
+  Future<({String name, String sha256})> addVideo(
+    String path,
+    String name,
+  ) async {
+    await dir.create(recursive: true);
+    final dst = await File(path).copy('${dir.path}/$name');
+    await File(path).delete();
+    final digest = await sha256.bind(dst.openRead()).first;
+    return (name: name, sha256: digest.toString());
+  }
+
+  /// Recomputes a stored video's hash; false if missing or changed.
+  Future<bool> verifyVideo(String name, String expectedSha256) async {
+    final f = File('${dir.path}/$name');
+    if (!await f.exists()) return false;
+    return (await sha256.bind(f.openRead()).first).toString() == expectedSha256;
+  }
+
   /// Loads every report and checks the chain, oldest first.
   Future<List<StoredReport>> loadAll() async {
     final out = <StoredReport>[];

@@ -7,9 +7,12 @@ environment:
   sdk: ^3.13.5
 
 dependencies:
+  camera: ^0.12.1
   crypto: ^3.0.7
+  ffi: ^2.2.0
   flutter:
     sdk: flutter
+  opencv_dart: ^2.2.2
   path_provider: ^2.1.6
 
 dev_dependencies:
@@ -19,3 +22,18 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+# opencv_dart ships only core/imgproc/imgcodecs by default; marker tracking needs ArUco.
+hooks:
+  user_defines:
+    dartcv4:
+      # Listing modules switches dartcv4 to a source build, so ArUco's
+      # dependencies must be listed too.
+      include_modules:
+        - imgproc
+        - imgcodecs
+        - flann
+        - features2d
+        - calib3d
+        - objdetect
+        - aruco

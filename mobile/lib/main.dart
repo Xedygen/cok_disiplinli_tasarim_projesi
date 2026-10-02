@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'evaluation.dart';
+import 'marker_camera.dart';
 import 'report_store.dart';
 import 'sim_robot.dart';
 import 'telemetry.dart';
+import 'tracking.dart';
 
 void main() => runApp(const MonitorApp());
 
@@ -44,7 +47,12 @@ class _MonitorPageState extends State<MonitorPage> {
   bool _connected = false;
   TestTask _task = TestTask.staticBalance;
   Direction _expected = Direction.forward;
-  bool? _boxOnBoard;
+
+  MarkerCamera? _cam;
+  String? _camError;
+  StreamSubscription<Detection>? _detSub;
+  Detection? _lastDet;
+  CameraRun? _run;
 
   DateTime? _runStart;
   final _log = <Telemetry>[];
@@ -53,11 +61,55 @@ class _MonitorPageState extends State<MonitorPage> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    // Repaint link, marker and timer indicators even when nothing arrives.
+    _clock = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => setState(() {}),
+    );
+    _openCamera();
+  }
+
+  Future<void> _openCamera() async {
+    try {
+      final cam = await MarkerCamera.open();
+      _detSub = cam.detections.listen((d) {
+        _lastDet = d;
+        _run?.add(d.t, robot: d.robot, box: d.box);
+      }, onError: (Object e) => setState(() => _camError = 'Detection: $e'));
+      setState(() => _cam = cam);
+    } on CameraException catch (e) {
+      setState(() => _camError = 'Camera: ${e.description ?? e.code}');
+    }
+  }
+
+  @override
   void dispose() {
     _sub?.cancel();
+    _detSub?.cancel();
     _clock?.cancel();
     _robot.dispose();
+    _cam?.dispose();
     super.dispose();
+  }
+
+  bool get _markerVisible {
+    final d = _lastDet, cam = _cam;
+    return d != null &&
+        d.robot != null &&
+        cam != null &&
+        cam.now - d.t < const Duration(milliseconds: 500);
+  }
+
+  String get _motionText {
+    final run = _run;
+    if (run == null) return _markerVisible ? 'ready' : 'no marker';
+    if (!run.calibrated) return 'calibrating';
+    final m = run.track.live(tiltDeg: _last?.tiltDeg);
+    return m.direction == null
+        ? m.state.name
+        : '${m.state.name} ${m.direction!.name}';
   }
 
   void _connect() {
@@ -66,11 +118,6 @@ class _MonitorPageState extends State<MonitorPage> {
       setState(() => _last = t);
       if (_runStart != null) _log.add(t);
     });
-    // Repaint the link indicator and timer even when no packets arrive.
-    _clock = Timer.periodic(
-      const Duration(milliseconds: 250),
-      (_) => setState(() {}),
-    );
     setState(() => _connected = true);
   }
 
@@ -79,13 +126,21 @@ class _MonitorPageState extends State<MonitorPage> {
       DateTime.now().difference(_last!.receivedAt).inMilliseconds <=
           maxLinkGapSeconds * 1000;
 
-  void _startTest() {
-    // ponytail: camera recording starts here once the camera module is added (R-D-4).
+  Future<void> _startTest() async {
+    final cam = _cam;
+    if (cam == null) return;
+    try {
+      await cam.startRecording();
+    } on CameraException catch (e) {
+      setState(() => _error = 'Recording did not start: ${e.description}');
+      return;
+    }
     setState(() {
       _log.clear();
       _verdict = null;
       _hash = null;
       _error = null;
+      _run = CameraRun();
       _runStart = DateTime.now();
     });
   }
@@ -93,16 +148,28 @@ class _MonitorPageState extends State<MonitorPage> {
   Future<void> _endTest() async {
     final start = _runStart!;
     final end = DateTime.now();
-    setState(() => _runStart = null);
+    final run = _run!;
+    setState(() {
+      _runStart = null;
+      _run = null;
+    });
+    final summary = run.track.summary();
     final m = measure(
       start: start,
       end: end,
       log: List.of(_log),
-      boxOnBoard: _boxOnBoard,
+      distanceM: summary?.distanceM,
+      headingChangeDeg: summary?.headingChangeDeg,
+      direction: summary?.direction,
+      boxOnBoard: run.boxOnBoard(),
     );
     final v = evaluate(_task, m, expected: _expected);
     try {
-      final hash = await (await _store).append({
+      final store = await _store;
+      final file = await _cam!.stopRecording();
+      final stamp = start.toIso8601String().replaceAll(':', '-');
+      final video = await store.addVideo(file.path, 'video_$stamp.mp4');
+      final hash = await store.append({
         'task': _task.name,
         if (_task == TestTask.robotGuidance)
           'expected_direction': _expected.name,
@@ -112,7 +179,7 @@ class _MonitorPageState extends State<MonitorPage> {
         'checks': v.checks.map((c) => c.toJson()).toList(),
         'result': v.passed ? 'PASS' : 'FAIL',
         'telemetry': _log.map((t) => t.toJson()).toList(),
-        'video': null,
+        'video': {'file': video.name, 'sha256': video.sha256},
       });
       setState(() {
         _verdict = v;
@@ -121,6 +188,10 @@ class _MonitorPageState extends State<MonitorPage> {
     } on FileSystemException catch (e) {
       // Not saving the report is a lost result: say so loudly.
       setState(() => _error = 'Report NOT saved: $e');
+    } on CameraException catch (e) {
+      setState(
+        () => _error = 'Report NOT saved, video failed: ${e.description}',
+      );
     }
   }
 
@@ -156,9 +227,16 @@ class _MonitorPageState extends State<MonitorPage> {
           else
             _LinkBanner(ok: _linkOk),
           const SizedBox(height: 16),
+          _CameraView(
+            cam: _cam,
+            error: _camError,
+            markerVisible: _markerVisible,
+          ),
+          const SizedBox(height: 16),
           _TelemetryGrid(
             t: _last,
             elapsed: running ? DateTime.now().difference(_runStart!) : null,
+            motion: _motionText,
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<TestTask>(
@@ -184,7 +262,9 @@ class _MonitorPageState extends State<MonitorPage> {
             ),
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: !_connected ? null : (running ? _endTest : _startTest),
+            onPressed: !_connected || _cam == null
+                ? null
+                : (running ? _endTest : _startTest),
             child: Text(running ? 'End Test' : 'Start Test'),
           ),
           if (_error != null)
@@ -209,15 +289,46 @@ class _MonitorPageState extends State<MonitorPage> {
               value: _robot.dropLink,
               onChanged: (v) => setState(() => _robot.dropLink = v),
             ),
-            // ponytail: stand-in for camera load detection (R-D-8); remove once the camera reports it.
-            SwitchListTile(
-              title: const Text('Box on board (sim only)'),
-              value: _boxOnBoard ?? false,
-              onChanged: (v) => setState(() => _boxOnBoard = v),
-            ),
           ],
         ],
       ),
+    );
+  }
+}
+
+class _CameraView extends StatelessWidget {
+  final MarkerCamera? cam;
+  final String? error;
+  final bool markerVisible;
+  const _CameraView({
+    required this.cam,
+    required this.error,
+    required this.markerVisible,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    if (error != null) {
+      return Text(error!, style: TextStyle(color: cs.error));
+    }
+    final c = cam;
+    if (c == null) return const Center(child: CircularProgressIndicator());
+    return Stack(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: CameraPreview(c.controller),
+        ),
+        Positioned(
+          left: 8,
+          top: 8,
+          child: Chip(
+            avatar: Icon(markerVisible ? Icons.check_circle : Icons.search),
+            label: Text(markerVisible ? 'Robot marker' : 'No robot marker'),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -242,7 +353,12 @@ class _LinkBanner extends StatelessWidget {
 class _TelemetryGrid extends StatelessWidget {
   final Telemetry? t;
   final Duration? elapsed;
-  const _TelemetryGrid({required this.t, required this.elapsed});
+  final String motion;
+  const _TelemetryGrid({
+    required this.t,
+    required this.elapsed,
+    required this.motion,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -254,8 +370,7 @@ class _TelemetryGrid extends StatelessWidget {
       'Tilt': t == null ? '-' : '${t!.tiltDeg.toStringAsFixed(1)}°',
       'Mode': t?.mode.name ?? '-',
       'Time': elapsed == null ? '--:--' : fmt(elapsed!),
-      // ponytail: motion state and direction come from camera tracking (R-D-5), not built yet.
-      'Motion': '-',
+      'Motion': motion,
     };
     return GridView.count(
       crossAxisCount: 3,

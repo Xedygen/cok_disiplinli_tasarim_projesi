@@ -30,6 +30,7 @@ List<Telemetry> everySecond(int n) => [
 DateTime at(double s) => t0.add(Duration(milliseconds: (s * 1000).round()));
 
 void main() {
+  videoTests();
   group('telemetry parsing', () {
     test('parses valid L2 json', () {
       final t = Telemetry.fromJson({
@@ -184,5 +185,21 @@ void main() {
       expect(after[0].valid, isTrue); // self-consistent forgery...
       expect(after[1].valid, isFalse); // ...but the next link no longer matches
     });
+  });
+}
+
+void videoTests() {
+  test('video is moved, hashed and verifiable', () async {
+    final dir = Directory.systemTemp.createTempSync('videos');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final src = File(
+      '${dir.path}/../cdtp_src_${DateTime.now().microsecondsSinceEpoch}.mp4',
+    )..writeAsBytesSync([1, 2, 3]);
+    final store = ReportStore(Directory('${dir.path}/r'));
+    final v = await store.addVideo(src.path, 'v1.mp4');
+    expect(src.existsSync(), isFalse);
+    expect(await store.verifyVideo(v.name, v.sha256), isTrue);
+    File('${dir.path}/r/v1.mp4').writeAsBytesSync([9]);
+    expect(await store.verifyVideo(v.name, v.sha256), isFalse);
   });
 }
