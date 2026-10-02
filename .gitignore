@@ -1,0 +1,17 @@
+# Secrets: commit *.example versions instead
+.env
+secrets.h
+
+# Editors / OS
+.vscode/settings.json
+.DS_Store
+*.swp
+
+# Firmware build output
+.pio/
+build/
+
+# KiCad backups
+*-backups/
+*.kicad_prl
+fp-info-cache
