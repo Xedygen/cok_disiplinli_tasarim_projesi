@@ -94,3 +94,19 @@ Version: 0.1 (draft). Written by `mobile/`, read by the jury.
 | `video`        | file name and SHA-256 |
 | `result`       | PASS / FAIL with the reason per criterion |
 | `prev_hash`, `hash` | tamper-evidence chain (D10) |
+
+## L5: Camera markers (robot/box → phone)
+
+Version: 0.1 · Printable files in [markers/](markers/)
+
+| Marker | Dictionary | Id | Black square side | Placement |
+|--------|------------|----|-------------------|-----------|
+| Robot  | ArUco 4x4_50 | 0 | **10 cm** | flat on top of the robot, facing up; marker "up" edge points to the robot's front |
+| Box    | ArUco 4x4_50 | 1 | 10 cm | on the medication box lid, facing up |
+
+Rules:
+
+- Print at exactly 10 cm (the app's `markerSideM`); measure after printing. Matte paper, no glare.
+- Keep the white border around each marker; detection needs it.
+- The robot must stand still for the first second after Start Test: the app calibrates from those frames.
+- The phone must see the whole motion area from a fixed position (R-D-1).
