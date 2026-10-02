@@ -20,11 +20,14 @@ const guidanceMinMetres = 0.8;
 const guidanceMaxMetres = 1.2;
 const chargeStartLimitSeconds = 5.0;
 const maxLinkGapSeconds = 2.0;
+// ponytail: spec only says "about 90°"; tolerance is a guess until the advisors answer (requirements.md Q2).
+const turnTargetDeg = 90.0;
+const turnToleranceDeg = 30.0;
 // ponytail: fixed fall threshold; replace with the robot's own FAULT once firmware reports it reliably.
 const fallTiltDeg = 45.0;
 
-/// Values captured during one run. Camera-derived fields are null until
-/// camera tracking exists; the evaluator then fails the check that needs them
+/// Values captured during one run. Camera-derived fields are null when the
+/// marker was not tracked; the evaluator then fails the check that needs them
 /// instead of guessing.
 class Measurement {
   final double durationS;
@@ -35,6 +38,7 @@ class Measurement {
   /// Seconds from mode == docked to charging == true; null if never both.
   final double? chargeStartS;
   final double? distanceM;
+  final double? headingChangeDeg;
   final Direction? direction;
   final bool? boxOnBoard;
 
@@ -45,6 +49,7 @@ class Measurement {
     required this.linkGapsS,
     this.chargeStartS,
     this.distanceM,
+    this.headingChangeDeg,
     this.direction,
     this.boxOnBoard,
   });
@@ -56,6 +61,7 @@ class Measurement {
     'link_gaps_s': linkGapsS,
     'charge_start_s': chargeStartS,
     'distance_m': distanceM,
+    'heading_change_deg': headingChangeDeg,
     'direction': direction?.name,
     'box_on_board': boxOnBoard,
   };
@@ -92,8 +98,9 @@ Verdict evaluate(TestTask task, Measurement m, {Direction? expected}) {
         ),
       );
     case TestTask.robotGuidance:
+      final turn = expected == Direction.left || expected == Direction.right;
       checks
-        ..add(_distance(m))
+        ..add(turn ? _turn(m) : _distance(m))
         ..add(_direction(m, expected));
     case TestTask.charging:
       checks.add(_chargeStart(m));
@@ -130,6 +137,18 @@ Check _distance(Measurement m) {
     'distance',
     d >= guidanceMinMetres && d <= guidanceMaxMetres,
     '${d.toStringAsFixed(2)} m, need $guidanceMinMetres-$guidanceMaxMetres m',
+  );
+}
+
+Check _turn(Measurement m) {
+  final a = m.headingChangeDeg;
+  if (a == null) {
+    return const Check('turn angle', false, 'no camera measurement');
+  }
+  return Check(
+    'turn angle',
+    (a.abs() - turnTargetDeg).abs() <= turnToleranceDeg,
+    '${a.abs().toStringAsFixed(0)}°, need $turnTargetDeg° ±$turnToleranceDeg',
   );
 }
 
@@ -173,6 +192,7 @@ Measurement measure({
   required DateTime end,
   required List<Telemetry> log,
   double? distanceM,
+  double? headingChangeDeg,
   Direction? direction,
   bool? boxOnBoard,
 }) {
@@ -207,6 +227,7 @@ Measurement measure({
     linkGapsS: gaps.where((g) => g > maxLinkGapSeconds).toList(),
     chargeStartS: chargeStart,
     distanceM: distanceM,
+    headingChangeDeg: headingChangeDeg,
     direction: direction,
     boxOnBoard: boxOnBoard,
   );
