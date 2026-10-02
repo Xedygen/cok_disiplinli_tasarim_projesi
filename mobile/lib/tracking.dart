@@ -196,3 +196,59 @@ double _wrap(double a) {
   }
   return a;
 }
+
+// Marker ids and size, link L5 in docs/interfaces.md.
+const robotMarkerId = 0;
+const boxMarkerId = 1;
+const markerSideM = 0.10;
+
+const _calibrationFrames = 5;
+const _boxRecent = Duration(seconds: 1);
+const _boxMaxOffsetM = 0.25;
+
+/// One test run's camera state: calibrates on the first few robot-marker
+/// detections (robot is stationary at Start Test), then tracks.
+class CameraRun {
+  final double sideM;
+  final List<Corners> _calib = [];
+  Homography? homography;
+  final Track track = Track();
+  Duration? _lastBoxNearRobot;
+  Duration _now = Duration.zero;
+
+  CameraRun({this.sideM = markerSideM});
+
+  bool get calibrated => homography != null;
+
+  void add(Duration t, {Corners? robot, Corners? box}) {
+    _now = t;
+    if (robot == null) return;
+    final h = homography;
+    if (h == null) {
+      _calib.add(robot);
+      if (_calib.length == _calibrationFrames) {
+        homography = calibrate(_average(_calib), sideM);
+      }
+      return;
+    }
+    final pose = poseOf(t, robot, h);
+    track.add(pose);
+    if (box != null) {
+      final b = poseOf(t, box, h);
+      if ((b.p - pose.p).len <= _boxMaxOffsetM) _lastBoxNearRobot = t;
+    }
+  }
+
+  /// Null when the robot was never tracked; otherwise whether the box marker
+  /// was seen on the robot within the last second.
+  bool? boxOnBoard() {
+    if (!calibrated) return null;
+    final seen = _lastBoxNearRobot;
+    return seen != null && _now - seen <= _boxRecent;
+  }
+}
+
+Corners _average(List<Corners> all) => [
+  for (var i = 0; i < 4; i++)
+    all.map((c) => c[i]).reduce((a, b) => a + b) * (1 / all.length),
+];

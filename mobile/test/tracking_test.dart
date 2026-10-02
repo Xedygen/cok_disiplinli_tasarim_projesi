@@ -24,6 +24,7 @@ Corners markerAt(Pt c, double heading, {double side = 0.1}) {
 Duration ms(int v) => Duration(milliseconds: v);
 
 void main() {
+  cameraRunTests();
   test('homography maps its own four points', () {
     final src = [Pt(0, 0), Pt(1, 0), Pt(1, 1), Pt(0, 1)];
     final dst = [Pt(10, 5), Pt(30, 6), Pt(28, 40), Pt(9, 35)];
@@ -129,5 +130,43 @@ void main() {
       ).passed,
       isFalse,
     );
+  });
+}
+
+void cameraRunTests() {
+  group('CameraRun', () {
+    test('calibrates after 5 frames then tracks', () {
+      final run = CameraRun();
+      for (var i = 0; i < 5; i++) {
+        run.add(ms(i * 100), robot: markerAt(const Pt(0, 0), 0));
+      }
+      expect(run.calibrated, isTrue);
+      expect(run.track.poses, isEmpty);
+      run.add(ms(600), robot: markerAt(const Pt(0, 0), 0));
+      run.add(ms(2600), robot: markerAt(const Pt(0, 1), 0));
+      expect(run.track.summary()!.distanceM, closeTo(1, 1e-6));
+    });
+
+    test('box on board only when seen near the robot recently', () {
+      final run = CameraRun();
+      expect(run.boxOnBoard(), isNull);
+      for (var i = 0; i < 5; i++) {
+        run.add(ms(i * 100), robot: markerAt(const Pt(0, 0), 0));
+      }
+      run.add(
+        ms(600),
+        robot: markerAt(const Pt(0, 0), 0),
+        box: markerAt(const Pt(0.05, 0), 0, side: 0.1),
+      );
+      expect(run.boxOnBoard(), isTrue);
+
+      // Box seen again but 0.6 m away: it fell off.
+      run.add(
+        ms(3000),
+        robot: markerAt(const Pt(0, 0), 0),
+        box: markerAt(const Pt(0.6, 0), 0),
+      );
+      expect(run.boxOnBoard(), isFalse);
+    });
   });
 }
