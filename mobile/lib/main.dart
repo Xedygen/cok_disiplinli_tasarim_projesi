@@ -64,10 +64,10 @@ class _MonitorPageState extends State<MonitorPage> {
   void initState() {
     super.initState();
     // Repaint link, marker and timer indicators even when nothing arrives.
-    _clock = Timer.periodic(
-      const Duration(milliseconds: 250),
-      (_) => setState(() {}),
-    );
+    _clock = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      setState(() {});
+      _checkAutoStop();
+    });
     _openCamera();
   }
 
@@ -145,7 +145,26 @@ class _MonitorPageState extends State<MonitorPage> {
     });
   }
 
-  Future<void> _endTest() async {
+  void _checkAutoStop() {
+    final start = _runStart, run = _run;
+    if (start == null || run == null) return;
+    final now = DateTime.now();
+    final s = run.track.summary();
+    final moved =
+        s != null &&
+        (s.distanceM >= autoStopMovedMetres ||
+            s.headingChangeDeg.abs() >= autoStopTurnedDeg);
+    final reason = autoStopReason(
+      _task,
+      elapsed: now.difference(start),
+      m: measure(start: start, end: now, log: _log),
+      moved: moved,
+      stillFor: run.track.stillFor(),
+    );
+    if (reason != null) _endTest(reason: reason);
+  }
+
+  Future<void> _endTest({String reason = 'manual'}) async {
     final start = _runStart!;
     final end = DateTime.now();
     final run = _run!;
@@ -177,6 +196,7 @@ class _MonitorPageState extends State<MonitorPage> {
         'end_ts': end.toIso8601String(),
         'measurement': m.toJson(),
         'checks': v.checks.map((c) => c.toJson()).toList(),
+        'end_reason': reason,
         'result': v.passed ? 'PASS' : 'FAIL',
         'telemetry': _log.map((t) => t.toJson()).toList(),
         'video': {'file': video.name, 'sha256': video.sha256},
@@ -316,9 +336,22 @@ class _CameraView extends StatelessWidget {
     if (c == null) return const Center(child: CircularProgressIndicator());
     return Stack(
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: CameraPreview(c.controller),
+        // Fixed height so the controls stay on screen; the preview is cropped
+        // to fill it. Portrait preview is 1 : aspectRatio (sensor is landscape).
+        SizedBox(
+          height: 280,
+          width: double.infinity,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: FittedBox(
+              fit: BoxFit.cover,
+              child: SizedBox(
+                width: 300,
+                height: 300 * c.controller.value.aspectRatio,
+                child: CameraPreview(c.controller),
+              ),
+            ),
+          ),
         ),
         Positioned(
           left: 8,
