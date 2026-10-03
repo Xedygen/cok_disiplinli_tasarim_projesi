@@ -186,6 +186,37 @@ Check _box(Measurement m) {
   return Check('box delivered', b, b ? 'box on robot at end' : 'box lost');
 }
 
+const autoStopStillSeconds = 3.0; // C1.2/C1.3: "stop for 3 s"
+const autoStopMovedMetres = 0.3;
+const autoStopTurnedDeg = 45.0;
+const taskTimeLimit = Duration(minutes: 2);
+
+/// Returns why the run should end now, or null to keep going (R-D-7).
+/// [moved]: the robot has travelled or turned enough to count as a motion.
+String? autoStopReason(
+  TestTask task, {
+  required Duration elapsed,
+  required Measurement m,
+  required bool moved,
+  required Duration stillFor,
+}) {
+  if (elapsed >= taskTimeLimit) return 'time limit';
+  switch (task) {
+    case TestTask.staticBalance:
+      final need = Duration(
+        milliseconds: (staticBalanceSeconds * 1000).round(),
+      );
+      if (elapsed >= need + const Duration(seconds: 1)) return '30 s reached';
+    case TestTask.robotGuidance:
+      final still = stillFor.inMilliseconds / 1000 >= autoStopStillSeconds;
+      if (moved && still) return 'robot stopped';
+    case TestTask.charging:
+    case TestTask.integrated:
+      if (m.chargeStartS != null) return 'charging started';
+  }
+  return null;
+}
+
 /// Builds a [Measurement] from the telemetry log of one run.
 Measurement measure({
   required DateTime start,

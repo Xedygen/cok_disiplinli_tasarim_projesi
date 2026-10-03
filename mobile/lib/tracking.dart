@@ -110,6 +110,8 @@ const movingSpeedMps = 0.05;
 const turningRateDps = 20.0;
 const recoveryTiltDeg = 5.0;
 const _window = Duration(milliseconds: 500);
+const _stillMoveM = 0.03;
+const _stillTurnRad = 5 * pi / 180;
 
 class Motion {
   final MotionState state;
@@ -164,6 +166,21 @@ class Track {
       return const Motion(MotionState.recovery, null);
     }
     return const Motion(MotionState.staticBalance, null);
+  }
+
+  /// How long the robot has been still: time since the latest pose that
+  /// differs from the current one by more than a few cm or degrees.
+  Duration stillFor() {
+    if (poses.length < 2) return Duration.zero;
+    final last = poses.last;
+    for (var i = poses.length - 2; i >= 0; i--) {
+      final p = poses[i];
+      if ((last.p - p.p).len > _stillMoveM ||
+          (last.headingRad - p.headingRad).abs() > _stillTurnRad) {
+        return last.t - poses[i + 1].t;
+      }
+    }
+    return last.t - poses.first.t;
   }
 
   Summary? summary() {

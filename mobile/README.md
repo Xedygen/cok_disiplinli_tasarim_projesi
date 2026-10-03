@@ -36,7 +36,7 @@ flutter run               # phone connected over USB with USB debugging on
 | R-D-3/4 | Task select, Start Test timestamp, timer, recording | done |
 | R-D-5 | Camera tracking: position, motion state, direction | done (ArUco, see L5); not yet tested with a printed marker |
 | R-D-6 | Charging judged from camera + tilt + battery | telemetry part done; camera-vs-station position todo |
-| R-D-7 | End Test button | done; auto-stop todo |
+| R-D-7 | End Test button + auto-stop per task (30 s, robot stopped 3 s, charging started, 2 min limit) | done |
 | R-D-8 | Automatic pass/fail | done |
 | R-D-9 | Tamper-evident report | done (hash chain + video SHA-256) |
 
@@ -45,9 +45,8 @@ flutter run               # phone connected over USB with USB debugging on
 1. **Test tracking with a real marker.** Print `docs/markers/aruco4x4_id0_robot.png` at 10 cm, or on the emulator set it as
    the wall poster: Extended controls → Camera → Virtual scene images.
 2. **Real link (D3).** Replace `SimRobot` with a BLE (`flutter_blue_plus`) or Wi-Fi client feeding `Telemetry.fromJson`.
-3. **Auto-stop** per task (30 s for Static Balance, charging seen for Charging).
-4. **Station marker** so the camera can judge docked position (R-D-6).
-5. **Export** reports (share sheet) and a "verify video" button on the Reports screen.
+3. **Station marker** so the camera can judge docked position (R-D-6).
+4. **Export** reports (share sheet) and a "verify video" button on the Reports screen.
 
 Note: `opencv_dart` is built from source with the ArUco module (see `hooks:` in `pubspec.yaml`). The first build after a
 clean takes several minutes.
