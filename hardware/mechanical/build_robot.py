@@ -51,7 +51,7 @@ ENC_HOLE_Y = ENC_PCB_Y0 + ENC_PCB[1] - 3.0
 # ---- motor hoods (hex pattern, bolted to the layer-1 wall above the gearbox) ----
 HOOD_Y0, HOOD_Y1, HOOD_Z0, HOOD_Z1 = -58.0, 20.0, 24.0, 47.0
 HOOD_WHEEL_Y = -34.0                  # outer side only closes behind the wheel
-HOOD_SCREWS = [(-16.0, 49.5), (14.0, 49.5)]   # (y, z) M3 x 10 into the wall's outer face
+HOOD_SCREWS = [(-23.0, 49.5), (23.0, 49.5)]   # (y, z) M3 x 10 into the wall's outer face, clear of the disc slot
 
 # ---- decks ----
 DECK_X = 44.5                         # half width; side walls stay 1.5 mm inside the wheels
@@ -120,6 +120,8 @@ def layer1_frame():
         d = V(s, 0, 0)
         cuts.append(cyl(5.5, 3.0, V(s * (XO - 2.6), 0, AXLE_Z), d))            # shaft + disc hub through the skin
         cuts.append(cyl(POCKET_R, 7.0, V(s * (XO - 9.5), 0, AXLE_Z), d))       # encoder disc pocket
+        cuts.append(box(*sorted((s * (XO - 9.5), s * (XO - 2.5))), -POCKET_R, POCKET_R, AXLE_Z, ZW + 1))
+        # ^ open to the top: the disc drops in before layer 2, then the motor shaft is pressed into its hub
         cuts.append(box(*sorted((s * (DISC_X - OPTO[0] / 2 - 0.5), s * (XO + 0.5))),
                         -OPTO[1] / 2 - 0.5, OPTO[1] / 2 + 0.5, Z0 - 1, OPTO_TOP + 0.5))   # slot sensor
         for y, z in MOTOR_HOLES:
@@ -148,7 +150,7 @@ def motor_hood():
              box(x0, x1, HOOD_Y0, HOOD_Y0 + t, HOOD_Z0, HOOD_Z1),               # rear, round the motor can
              box(x0, x1, HOOD_Y1 - t, HOOD_Y1, HOOD_Z0, HOOD_Z1),               # front
              box(x1 - t, x1, HOOD_Y0, HOOD_WHEEL_Y, HOOD_Z0, HOOD_Z1),          # outer side behind the wheel
-             box(x0, x0 + 2.5, -34.0, HOOD_Y1, top_z, ZW - 0.5)]                # flange against the wall
+             box(x0, x0 + 2.5, -34.0, 26.5, top_z, ZW - 0.5)]                   # flange against the wall
     body = parts[0]
     for p in parts[1:]:
         body = body.fuse(p)
