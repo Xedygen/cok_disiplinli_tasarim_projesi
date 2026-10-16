@@ -50,20 +50,25 @@ Model figures (check_robot.py): body about 400 g plus 76 g of wheels. Centre of 
 behind it (lean -0.4°), so the PID does not hold a constant offset. Fall time constant about 98 ms. A non-wheel point
 touches the floor only past 17° forward (encoder sensor boards) and 25° backward (motor hoods).
 
-## Printing (Bambu P1S, PLA Tough, 0.2 mm, 3 walls, 20 % gyroid)
+## Printing (Bambu P1S, 0.4 nozzle, PLA Tough, textured PEI)
 
-| STL | Qty | Orientation | Supports |
+Ready-to-print plates are in [print/gcode/](print/gcode/). Everything prints in black PLA Tough, so parts are merged
+into two plates; copy them to the P1S SD card's `model/` folder. Rebuild after a design change:
+FreeCAD `build_robot.py` → `check_robot.py` → `export_stl.py` (print-oriented STLs in [stl/](stl/)) →
+`python3 print/slice_robot.py` (run `print/make_profiles.py` first if the presets change).
+
+| Plate | Parts | Time | PLA |
 |---|---|---|---|
-| layer1-frame | 1 | tray side down | none |
-| encoder-disc | 2 | flat, hub up | none |
-| encoder-spacer | 2 | upright | none |
-| motor-hood-right, motor-hood-left | 1 each | top plate down | none |
-| layer2-power-deck | 1 | deck down, walls up | none |
-| layer3-logic-deck | 1 | deck down, walls up | none |
-| layer4-box-top | 1 | deck down | none |
-| front-bumper | 1 | upright, as modelled | yes, under the rear flange only |
+| cdtp_1_frame_discs_x2_spacers_x2_layer2_layer3 | layer-1 frame, 2 encoder discs, 2 encoder spacers, power deck, logic deck: everything needed to assemble and wire the electronics | 5.5 h | 159 g |
+| cdtp_2_motor_hoods_x2_box_top_front_bumper | both motor hoods, box top, docking bumper | 3.1 h | 107 g |
 
-Print the encoder discs in black or paint them matte black, otherwise the slot sensor may see through them.
+Settings: 0.20 mm layers, 4 walls, 20 % gyroid, 220 °C nozzle, 55 °C textured PEI. Supports are enabled on every plate
+(tree, auto, 40° threshold) and the slicer decides where; clear any support out of the nut slots, screw holes and the
+encoder disc slots before assembly. Keep the encoder discs black (don't paint them) so the slot sensor cannot see
+through.
+
+Print orientation (set in `export_stl.py`): frame tray down, discs flat with the hub up, decks and box top deck down,
+hoods on their wall-side face, bumper upright.
 
 ## Hardware
 
@@ -78,7 +83,14 @@ Print the encoder discs in black or paint them matte black, otherwise the slot s
 | 1 | 2-3 mm foam pad | on top of the battery, under layer 2 |
 | 3 | copper tape or nickel strip, 14 × 20 mm | docking pads on the bumper |
 
-Assembly order: motors and encoders on layer 1 → motor hoods → battery → layer 2 (screws from the top) → layer 3 (wire it first) →
-layer 4 → bumper. Insert each nut into its slot before the part above covers it.
+Assembly order:
+
+1. Layer 1: drop each encoder disc into its slot from the top (hub facing the battery bay), hold it centred, then slide
+   the motor sideways so its inner shaft goes through the wall hole and presses into the disc hub. Bolt the motor.
+   Mount the slot sensors underneath.
+2. Motor hoods → battery → layer 2 (screws from the top; it also closes the disc slots) → layer 3 (wire it first) →
+   layer 4 → bumper.
+
+Insert each nut into its slot before the part above covers it.
 
 Press each wheel on leaving a 4 mm gap to the gearbox face so it clears the screw heads (wheel centres 122 mm apart).
