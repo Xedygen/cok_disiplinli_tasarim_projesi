@@ -3,8 +3,8 @@
 The contract between modules. **Edit this file before changing code on either side of a link**, bump the link's
 version, and notify the owners of both ends.
 
-Everything below is a **proposal**. Field names and meanings can stay as they are; transport details change once
-D2/D3 in [architecture.md](architecture.md#open-decisions) are decided.
+Everything below is a **proposal** until each link is marked agreed. Transports follow D2/D3 in
+[architecture.md](architecture.md#open-decisions).
 
 Units everywhere: degrees, metres, seconds, percent. Little-endian for binary fields.
 
@@ -12,7 +12,7 @@ Units everywhere: degrees, metres, seconds, percent. Little-endian for binary fi
 
 ## L1: Glove → Robot (commands)
 
-Version: 0.1 (draft) · Transport: TBD (D2)
+Version: 0.2 · Transport: ESP-NOW on channel 1, sent to the robot's SoftAP MAC (printed at robot boot). Payload: 2 bytes `{seq, cmd}` (D2)
 
 | Field  | Type   | Values |
 |--------|--------|--------|
@@ -31,7 +31,7 @@ Rules:
 
 ## L2: Robot → Phone (telemetry)
 
-Version: 0.1 (draft) · Transport: TBD (D3) · Rate: **1 Hz minimum** (R-D-2)
+Version: 0.2 · Transport: Wi-Fi, robot SoftAP `CDTP-Robot` on channel 1, JSON over **UDP broadcast to 192.168.4.255:4210** (D3) · Rate: 5 Hz (minimum 1 Hz, R-D-2)
 
 | Field        | Type    | Meaning |
 |--------------|---------|---------|
@@ -46,8 +46,8 @@ Rules:
 
 - The app treats more than 2 s without a packet as a link drop and logs it in the report.
 - Sending faster than 1 Hz (e.g. 5 Hz) is fine and gives margin against drops.
-- If using JSON over Wi-Fi: same field names, one object per message. If using BLE GATT: one notify characteristic
-  carrying the packed struct above. Write down the exact byte layout here once chosen.
+- One JSON object per UDP datagram, using the field names above. The phone joins the SoftAP and listens on port 4210.
+- SoftAP channel must equal the ESP-NOW channel used by the glove.
 
 ## L3: Station ↔ Robot (docking + energy)
 
@@ -57,21 +57,23 @@ Version: 0.1 (draft)
 
 | Item         | Value |
 |--------------|-------|
-| Carrier      | TBD, e.g. 38 kHz to suit common IR receiver modules |
-| Coding       | TBD, e.g. distinct codes for left/right emitters so the robot can tell which side it is on |
+| Carrier      | 38 kHz (robot uses VS1838B/TSOP38238 receivers) |
+| Coding       | Bursts: 600 µs carrier on, 600 µs off, repeated (the receivers' AGC rejects a continuous carrier). The robot steers by which of its three receivers (left, centre, right) sees the bursts |
 | Coverage     | must cover the whole approach region: 30 cm radius, 90° sector (R-C-1) |
 
 **Docking geometry**
 
-- Dock entry width, funnel shape, contact height: TBD, owned by `hardware/mechanical/`. Draw it there and link here.
+- Robot contact pads (front bumper face): three 14 × 20 mm pads, centres at X = -22 (+V), 0 (detect), +22 (GND) mm, Z = 90-110 mm above the floor. Station pins must match: three pogo pins at Z ≈ 100 mm, 22 mm apart, the detect pin shorter.
+- IR receiver domes sit at about Z = 146.5 mm. Put the station beacon at that height.
+- Funnel shape: TBD, owned by `hardware/mechanical/`.
 - "Correctly docked" = contacts closed and charger CHG/STAT active.
 
 **Energy connection**
 
 | Item           | Value |
 |----------------|-------|
-| Method         | TBD (D7) |
-| Voltage/current at contacts | TBD (follows D6) |
+| Method         | Pogo pins on the station, flat copper pads on the robot (D7). +V, GND and a shorter detect pin |
+| Voltage/current at contacts | DC from the station, about 15 V (exact value and current TBD). The 3S charger IC is on the robot (D8) |
 | Polarity protection | required: robot must not be damaged if it touches the contacts the wrong way round |
 | Exposed contacts | must not be live when the robot is away, or must be current-limited (see [safety.md](safety.md)) |
 

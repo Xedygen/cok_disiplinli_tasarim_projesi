@@ -44,7 +44,7 @@ flutter run               # phone connected over USB with USB debugging on
 
 1. **Test tracking with a real marker.** Print `docs/markers/aruco4x4_id0_robot.png` at 10 cm, or on the emulator set it as
    the wall poster: Extended controls → Camera → Virtual scene images.
-2. **Real link (D3).** Replace `SimRobot` with a BLE (`flutter_blue_plus`) or Wi-Fi client feeding `Telemetry.fromJson`.
+2. **Real link (D3).** Replace `SimRobot` with a Wi-Fi client (phone joins the robot's SoftAP) feeding `Telemetry.fromJson`.
 3. **Station marker** so the camera can judge docked position (R-D-6).
 4. **Export** reports (share sheet) and a "verify video" button on the Reports screen.
 

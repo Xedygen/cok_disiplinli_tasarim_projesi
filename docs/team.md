@@ -14,7 +14,7 @@ final report must state each student's concrete contribution, so keep the contri
 | Computer Eng. | Phone app: telemetry, camera tracking, evaluation, reports | `mobile/` | | |
 
 Mechanical design (`hardware/mechanical/`: chassis, box carrier, dock funnel) has no listed owner in the spec.
-Assign it explicitly: _____.
+Assigned 2026-10-16: drafted with Claude (AI assistant). The team reviews and owns the result.
 
 **Advisor:** _____
 

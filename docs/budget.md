@@ -18,7 +18,7 @@ Hardware support: a Raspberry Pi Model B / Pi 2 Model B with adapter can be gran
 | Battery pack | 1 | 600-1,200 |
 | BMS, regulator, fuse, switch, charging circuit | 1 set | 500-1,000 |
 | Charging station + robot connection + indicator + IR TX/RX | 1 set | 700-1,500 |
-| Glove: MCU + IMU/EMG + battery + connections | 1 set | 800-2,200 |
+| Glove: ESP32 + IMU + battery + connections | 1 set | 800-2,200 |
 | Chassis / body and fabrication | 1 set | 600-1,200 |
 | Load carrier + medication box | 1 set | 100-300 |
 | Wireless modules | 2 sets | 200-800 |
