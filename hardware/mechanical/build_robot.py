@@ -319,6 +319,8 @@ def front_bumper():
         cuts.append(pocket)
     cuts.append(cyl(2.6, 20, V(LED_X, IR_Y, L4_Z + L4_T - 1), V(0, 0, 1)))       # charge LED, 5 mm, legs down
     cuts.append(cyl(3.5, t + 2, V(0, y0 - 1, 125), V(0, 1, 0)))                  # IR / LED cable into layer 3
+    cuts.append(box(-2.0, 2.0, y0 + 1.5, y0 + t + 1, 124.0, L4_Z + L4_T + 1))      # recessed groove: IR / LED
+    # wires run under the head and down this groove, below the face the station touches
     for sx in (1, -1):
         x = sx * 20.0
         cuts.append(cyl(M3_CLR / 2, 6, V(x, y0 - 5, L4_Z - 5), V(0, 0, 1)))
