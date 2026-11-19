@@ -123,7 +123,14 @@ class Summary {
   final double distanceM; // net displacement from first to last pose
   final double headingChangeDeg; // unwrapped, left positive
   final Direction? direction;
-  const Summary(this.distanceM, this.headingChangeDeg, this.direction);
+  final double forwardM, rightM; // final position in the start pose's frame
+  const Summary(
+    this.distanceM,
+    this.headingChangeDeg,
+    this.direction, {
+    this.forwardM = 0,
+    this.rightM = 0,
+  });
 }
 
 /// Accumulates poses for one run.
@@ -187,13 +194,20 @@ class Track {
     if (poses.length < 2) return null;
     final d = poses.last.p - poses.first.p;
     final turn = (poses.last.headingRad - poses.first.headingRad) * 180 / pi;
+    final h0 = poses.first.headingRad;
     final Direction dir;
     if (turn.abs() > 45 && d.len < 0.3) {
       dir = turn > 0 ? Direction.left : Direction.right;
     } else {
-      dir = _linear(d, poses.first.headingRad);
+      dir = _linear(d, h0);
     }
-    return Summary(d.len, turn, dir);
+    return Summary(
+      d.len,
+      turn,
+      dir,
+      forwardM: -d.x * sin(h0) + d.y * cos(h0),
+      rightM: d.x * cos(h0) + d.y * sin(h0),
+    );
   }
 }
 
@@ -217,7 +231,19 @@ double _wrap(double a) {
 // Marker ids and size, link L5 in docs/interfaces.md.
 const robotMarkerId = 0;
 const boxMarkerId = 1;
+const stationMarkerId = 2;
 const markerSideM = 0.10;
+
+/// R-D-6: robot marker within [maxSides] station-marker sides of the station
+/// marker in the image (both 10 cm, so 3 sides ≈ 30 cm). Pixel ratio, so it
+/// needs no calibration and works even if the station is off the robot's plane.
+bool nearStation(Corners robot, Corners station, {double maxSides = 3}) {
+  Pt centre(Corners c) => (c[0] + c[1] + c[2] + c[3]) * 0.25;
+  final side =
+      ((station[1] - station[0]).len + (station[2] - station[3]).len) / 2;
+  if (side <= 0) return false;
+  return (centre(robot) - centre(station)).len / side <= maxSides;
+}
 
 const _calibrationFrames = 5;
 const _boxRecent = Duration(seconds: 1);
@@ -230,15 +256,20 @@ class CameraRun {
   final List<Corners> _calib = [];
   Homography? homography;
   final Track track = Track();
-  Duration? _lastBoxNearRobot;
+  Duration? _lastBoxNearRobot, _lastAtStation;
+  bool _stationSeen = false;
   Duration _now = Duration.zero;
 
   CameraRun({this.sideM = markerSideM});
 
   bool get calibrated => homography != null;
 
-  void add(Duration t, {Corners? robot, Corners? box}) {
+  void add(Duration t, {Corners? robot, Corners? box, Corners? station}) {
     _now = t;
+    if (station != null) _stationSeen = true;
+    if (robot != null && station != null && nearStation(robot, station)) {
+      _lastAtStation = t;
+    }
     if (robot == null) return;
     final h = homography;
     if (h == null) {
@@ -262,6 +293,14 @@ class CameraRun {
     if (!calibrated) return null;
     final seen = _lastBoxNearRobot;
     return seen != null && _now - seen <= _boxRecent;
+  }
+
+  /// Null when the station marker was never seen; otherwise whether the robot
+  /// was next to it within the last second.
+  bool? atStation() {
+    if (!_stationSeen) return null;
+    final at = _lastAtStation;
+    return at != null && _now - at <= _boxRecent;
   }
 }
 

@@ -25,18 +25,39 @@ const turnTargetDeg = 90.0;
 const turnToleranceDeg = 30.0;
 // ponytail: fixed fall threshold; replace with the robot's own FAULT once firmware reports it reliably.
 const fallTiltDeg = 45.0;
+// R-D-6 docked posture: the robot leans onto the pins, then the motors stop. ponytail: 20° is a guess, measure the
+// real resting tilt on the station and tighten it.
+const dockedTiltMaxDeg = 20.0;
+// battery_pct may dip a little on contact; a real fall while "charging" means it is not charging.
+const batteryDropMaxPct = 3;
 
 /// Values captured during one run. Camera-derived fields are null when the
 /// marker was not tracked; the evaluator then fails the check that needs them
 /// instead of guessing.
 class Measurement {
   final double durationS;
+
+  /// Seconds from start until the robot fell or reported FAULT; null = never.
+  final double? fallS;
   final double maxAbsTiltDeg;
   final bool faultSeen;
+
+  /// Telemetry gaps over 2 s: length, and seconds after start when each began.
   final List<double> linkGapsS;
+  final List<double> linkGapAtS;
 
   /// Seconds from mode == docked to charging == true; null if never both.
   final double? chargeStartS;
+
+  /// Tilt when charging started, and battery_pct lost between docking and the end.
+  final double? dockedTiltDeg;
+  final int? batteryDropPct;
+
+  /// Camera: robot marker next to the station marker at the end (R-D-6).
+  final bool? atStation;
+
+  /// Camera: final position relative to the start pose, metres.
+  final double? finalForwardM, finalRightM;
   final double? distanceM;
   final double? headingChangeDeg;
   final Direction? direction;
@@ -47,22 +68,44 @@ class Measurement {
     required this.maxAbsTiltDeg,
     required this.faultSeen,
     required this.linkGapsS,
+    this.linkGapAtS = const [],
+    this.fallS,
     this.chargeStartS,
+    this.dockedTiltDeg,
+    this.batteryDropPct,
+    this.atStation,
+    this.finalForwardM,
+    this.finalRightM,
     this.distanceM,
     this.headingChangeDeg,
     this.direction,
     this.boxOnBoard,
   });
 
+  /// Field names follow L4 in docs/interfaces.md.
   Map<String, dynamic> toJson() => {
     'duration_s': durationS,
+    'fall_s': fallS,
     'max_abs_tilt_deg': maxAbsTiltDeg,
     'fault_seen': faultSeen,
-    'link_gaps_s': linkGapsS,
-    'charge_start_s': chargeStartS,
+    'link_gaps': [
+      for (var i = 0; i < linkGapsS.length; i++)
+        {
+          'at_s': i < linkGapAtS.length ? linkGapAtS[i] : null,
+          'gap_s': linkGapsS[i],
+        },
+    ],
+    'charging_detected_s': chargeStartS,
+    'docked_tilt_deg': dockedTiltDeg,
+    'battery_drop_pct': batteryDropPct,
     'distance_m': distanceM,
     'heading_change_deg': headingChangeDeg,
     'direction': direction?.name,
+    'final_position': {
+      'forward_m': finalForwardM,
+      'right_m': finalRightM,
+      'at_station': atStation,
+    },
     'box_on_board': boxOnBoard,
   };
 }
@@ -90,11 +133,12 @@ Verdict evaluate(TestTask task, Measurement m, {Direction? expected}) {
   final checks = <Check>[_link(m), _balanced(m)];
   switch (task) {
     case TestTask.staticBalance:
+      final up = m.fallS ?? m.durationS;
       checks.add(
         Check(
           'duration',
-          m.durationS >= staticBalanceSeconds - durationToleranceSeconds,
-          '${m.durationS.toStringAsFixed(1)} s, need $staticBalanceSeconds s ±$durationToleranceSeconds',
+          up >= staticBalanceSeconds - durationToleranceSeconds,
+          '${up.toStringAsFixed(1)} s upright, need $staticBalanceSeconds s ±$durationToleranceSeconds',
         ),
       );
     case TestTask.robotGuidance:
@@ -103,11 +147,14 @@ Verdict evaluate(TestTask task, Measurement m, {Direction? expected}) {
         ..add(turn ? _turn(m) : _distance(m))
         ..add(_direction(m, expected));
     case TestTask.charging:
-      checks.add(_chargeStart(m));
+      checks
+        ..add(_chargeStart(m))
+        ..add(_docked(m));
     case TestTask.integrated:
       checks
         ..add(_box(m))
-        ..add(_chargeStart(m));
+        ..add(_chargeStart(m))
+        ..add(_docked(m));
   }
   return Verdict(checks);
 }
@@ -178,6 +225,26 @@ Check _chargeStart(Measurement m) {
   );
 }
 
+/// R-D-6: docked = camera puts the robot at the station, docked posture,
+/// charging reported, and the battery not falling meanwhile.
+Check _docked(Measurement m) {
+  const name = 'docked at station';
+  final at = m.atStation, tilt = m.dockedTiltDeg;
+  if (at == null) return const Check(name, false, 'station marker not seen');
+  if (tilt == null) {
+    return const Check(name, false, 'never docked and charging');
+  }
+  final drop = m.batteryDropPct ?? 0;
+  final posture = tilt.abs() <= dockedTiltMaxDeg;
+  final battery = drop <= batteryDropMaxPct;
+  return Check(
+    name,
+    at && posture && battery,
+    '${at ? 'at' : 'NOT at'} station, tilt ${tilt.toStringAsFixed(1)}° '
+    '(max $dockedTiltMaxDeg), battery ${drop > 0 ? '-$drop' : '+${-drop}'} %',
+  );
+}
+
 Check _box(Measurement m) {
   final b = m.boxOnBoard;
   if (b == null) {
@@ -226,37 +293,67 @@ Measurement measure({
   double? headingChangeDeg,
   Direction? direction,
   bool? boxOnBoard,
+  bool? atStation,
+  double? finalForwardM,
+  double? finalRightM,
 }) {
-  final gaps = <double>[];
+  final gaps = <double>[], gapAt = <double>[];
   var prev = start;
   var maxTilt = 0.0;
   var fault = false;
+  double? fall;
   DateTime? dockedAt;
-  double? chargeStart;
+  int? dockBattery;
+  double? chargeStart, dockedTilt;
+
+  void gap(DateTime from, DateTime to) {
+    final g = _secs(to.difference(from));
+    if (g > maxLinkGapSeconds) {
+      gaps.add(g);
+      gapAt.add(_secs(from.difference(start)));
+    }
+  }
 
   for (final t in log) {
-    gaps.add(_secs(t.receivedAt.difference(prev)));
+    gap(prev, t.receivedAt);
     prev = t.receivedAt;
     if (t.tiltDeg.abs() > maxTilt) maxTilt = t.tiltDeg.abs();
     if (t.mode == RobotMode.fault) fault = true;
+    if (fall == null &&
+        (t.mode == RobotMode.fault || t.tiltDeg.abs() >= fallTiltDeg)) {
+      fall = _secs(t.receivedAt.difference(start));
+    }
     if (t.mode == RobotMode.docked) {
-      dockedAt ??= t.receivedAt;
+      if (dockedAt == null) {
+        dockedAt = t.receivedAt;
+        dockBattery = t.batteryPct;
+      }
       if (t.charging && chargeStart == null) {
         chargeStart = _secs(t.receivedAt.difference(dockedAt));
+        dockedTilt = t.tiltDeg;
       }
     } else {
       // Left the dock before charging started: the 5 s clock restarts on next dock.
       if (chargeStart == null) dockedAt = null;
     }
   }
-  gaps.add(_secs(end.difference(prev)));
+  gap(prev, end);
 
   return Measurement(
     durationS: _secs(end.difference(start)),
+    fallS: fall,
     maxAbsTiltDeg: maxTilt,
     faultSeen: fault,
-    linkGapsS: gaps.where((g) => g > maxLinkGapSeconds).toList(),
+    linkGapsS: gaps,
+    linkGapAtS: gapAt,
     chargeStartS: chargeStart,
+    dockedTiltDeg: dockedTilt,
+    batteryDropPct: chargeStart == null || dockBattery == null
+        ? null
+        : dockBattery - log.last.batteryPct,
+    atStation: atStation,
+    finalForwardM: finalForwardM,
+    finalRightM: finalRightM,
     distanceM: distanceM,
     headingChangeDeg: headingChangeDeg,
     direction: direction,

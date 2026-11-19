@@ -14,7 +14,8 @@ class Detection {
   final Duration t;
   final Corners? robot;
   final Corners? box;
-  const Detection(this.t, this.robot, this.box);
+  final Corners? station;
+  const Detection(this.t, this.robot, this.box, [this.station]);
 }
 
 class MarkerCamera {
@@ -76,7 +77,14 @@ class MarkerCamera {
     _detect(img)
         .then((d) {
           if (!_out.isClosed) {
-            _out.add(Detection(t, d[robotMarkerId], d[boxMarkerId]));
+            _out.add(
+              Detection(
+                t,
+                d[robotMarkerId],
+                d[boxMarkerId],
+                d[stationMarkerId],
+              ),
+            );
           }
         })
         .catchError((Object e) {

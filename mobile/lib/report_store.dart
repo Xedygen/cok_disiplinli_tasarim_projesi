@@ -63,9 +63,25 @@ class ReportStore {
     return (name: name, sha256: digest.toString());
   }
 
-  /// Recomputes a stored video's hash; false if missing or changed.
+  /// A file in the report folder; [name] comes from report JSON, so refuse paths.
+  File fileOf(String name) {
+    if (name.isEmpty ||
+        name.contains('/') ||
+        name.contains('\\') ||
+        name.contains('..')) {
+      throw ArgumentError.value(name, 'name', 'not a plain file name');
+    }
+    return File('${dir.path}/$name');
+  }
+
+  /// Recomputes a stored video's hash; false if missing, changed or a bad name.
   Future<bool> verifyVideo(String name, String expectedSha256) async {
-    final f = File('${dir.path}/$name');
+    final File f;
+    try {
+      f = fileOf(name);
+    } on ArgumentError {
+      return false;
+    }
     if (!await f.exists()) return false;
     return (await sha256.bind(f.openRead()).first).toString() == expectedSha256;
   }
@@ -89,6 +105,21 @@ class ReportStore {
       chainOk = ok;
       prev = stored is String ? stored : '';
       out.add(StoredReport(f.uri.pathSegments.last, j, prev, ok));
+    }
+    return out;
+  }
+
+  /// Re-checks the hash chain and every report's video SHA-256 (R-D-9).
+  /// video is null for a report without a video.
+  Future<List<({StoredReport report, bool? video})>> verifyAll() async {
+    final out = <({StoredReport report, bool? video})>[];
+    for (final r in await loadAll()) {
+      final v = r.body['video'];
+      bool? ok;
+      if (v is Map && v['file'] is String && v['sha256'] is String) {
+        ok = await verifyVideo(v['file'] as String, v['sha256'] as String);
+      }
+      out.add((report: r, video: ok));
     }
     return out;
   }

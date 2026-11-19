@@ -92,7 +92,7 @@ void main() {
         tel(3, mode: RobotMode.docked),
         tel(5, mode: RobotMode.docked, charging: true),
       ];
-      final m = measure(start: t0, end: at(6), log: log);
+      final m = measure(start: t0, end: at(6), log: log, atStation: true);
       expect(m.chargeStartS, closeTo(3, 1e-9));
       expect(evaluate(TestTask.charging, m).passed, isTrue);
     });
