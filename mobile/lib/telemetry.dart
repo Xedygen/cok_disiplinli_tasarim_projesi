@@ -1,5 +1,7 @@
 // Robot → phone telemetry, link L2 in docs/interfaces.md.
 
+import 'dart:convert';
+
 enum RobotMode { idle, balancing, manual, docking, docked, fault }
 
 class Telemetry {
@@ -56,4 +58,51 @@ class Telemetry {
     'last_cmd': lastCmd,
     'rx': receivedAt.toIso8601String(),
   };
+}
+
+/// Parses one UDP datagram (one JSON object, L2). Returns null for anything
+/// that is not valid telemetry; the caller counts those.
+Telemetry? parseDatagram(List<int> bytes, DateTime receivedAt) {
+  try {
+    final j = jsonDecode(utf8.decode(bytes));
+    return j is Map<String, dynamic> ? Telemetry.fromJson(j, receivedAt) : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Live link bookkeeping (R-D-2): drops duplicate or reordered UDP packets,
+/// records gaps longer than [maxGap].
+class LinkMonitor {
+  final Duration maxGap;
+  LinkMonitor({this.maxGap = const Duration(seconds: 2)});
+
+  /// Robot uptime going back further than this is a reboot, not reordering.
+  static const rebootJumpMs = 10000;
+
+  Telemetry? last;
+  int received = 0, stale = 0;
+  final gaps = <({DateTime at, Duration length})>[];
+
+  /// Returns false when [t] is older than or equal to the last packet.
+  bool accept(Telemetry t) {
+    final prev = last;
+    if (prev != null) {
+      final back = prev.robotMs - t.robotMs;
+      if (back >= 0 && back < rebootJumpMs) {
+        stale++;
+        return false;
+      }
+      final gap = t.receivedAt.difference(prev.receivedAt);
+      if (gap > maxGap) gaps.add((at: prev.receivedAt, length: gap));
+    }
+    last = t;
+    received++;
+    return true;
+  }
+
+  bool ok(DateTime now) {
+    final l = last;
+    return l != null && now.difference(l.receivedAt) <= maxGap;
+  }
 }

@@ -7,8 +7,11 @@ import 'package:path_provider/path_provider.dart';
 
 import 'evaluation.dart';
 import 'marker_camera.dart';
+
+import 'package:share_plus/share_plus.dart';
+
 import 'report_store.dart';
-import 'sim_robot.dart';
+import 'robot_link.dart';
 import 'telemetry.dart';
 import 'tracking.dart';
 
@@ -37,14 +40,15 @@ class MonitorPage extends StatefulWidget {
 }
 
 class _MonitorPageState extends State<MonitorPage> {
-  final _robot = SimRobot();
+  RobotSource? _robot;
+  LinkMonitor _link = LinkMonitor();
   late final Future<ReportStore> _store = getApplicationDocumentsDirectory()
       .then((d) => ReportStore(Directory('${d.path}/reports')));
   StreamSubscription<Telemetry>? _sub;
   Timer? _clock;
 
-  Telemetry? _last;
-  bool _connected = false;
+  Telemetry? get _last => _link.last;
+  bool get _connected => _robot != null;
   TestTask _task = TestTask.staticBalance;
   Direction _expected = Direction.forward;
 
@@ -76,7 +80,7 @@ class _MonitorPageState extends State<MonitorPage> {
       final cam = await MarkerCamera.open();
       _detSub = cam.detections.listen((d) {
         _lastDet = d;
-        _run?.add(d.t, robot: d.robot, box: d.box);
+        _run?.add(d.t, robot: d.robot, box: d.box, station: d.station);
       }, onError: (Object e) => setState(() => _camError = 'Detection: $e'));
       setState(() => _cam = cam);
     } on CameraException catch (e) {
@@ -89,18 +93,21 @@ class _MonitorPageState extends State<MonitorPage> {
     _sub?.cancel();
     _detSub?.cancel();
     _clock?.cancel();
-    _robot.dispose();
+    _robot?.dispose();
     _cam?.dispose();
     super.dispose();
   }
 
-  bool get _markerVisible {
+  bool _fresh(Corners? Function(Detection) pick) {
     final d = _lastDet, cam = _cam;
     return d != null &&
-        d.robot != null &&
+        pick(d) != null &&
         cam != null &&
         cam.now - d.t < const Duration(milliseconds: 500);
   }
+
+  bool get _markerVisible => _fresh((d) => d.robot);
+  bool get _stationVisible => _fresh((d) => d.station);
 
   String get _motionText {
     final run = _run;
@@ -112,19 +119,37 @@ class _MonitorPageState extends State<MonitorPage> {
         : '${m.state.name} ${m.direction!.name}';
   }
 
-  void _connect() {
-    _robot.start();
-    _sub = _robot.stream.listen((t) {
-      setState(() => _last = t);
+  Future<void> _connect() async {
+    final RobotSource src = UdpRobot();
+    try {
+      await src.start();
+    } on SocketException catch (e) {
+      src.dispose();
+      setState(
+        () => _error = 'Cannot listen on UDP $telemetryPort: ${e.message}',
+      );
+      return;
+    }
+    _sub = src.stream.listen((t) {
+      if (!_link.accept(t)) return; // duplicate or reordered packet
+      setState(() {});
       if (_runStart != null) _log.add(t);
     });
-    setState(() => _connected = true);
+    setState(() {
+      _robot = src;
+      _link = LinkMonitor();
+      _error = null;
+    });
   }
 
-  bool get _linkOk =>
-      _last != null &&
-      DateTime.now().difference(_last!.receivedAt).inMilliseconds <=
-          maxLinkGapSeconds * 1000;
+  void _disconnect() {
+    _sub?.cancel();
+    _sub = null;
+    _robot?.dispose();
+    setState(() => _robot = null);
+  }
+
+  bool get _linkOk => _link.ok(DateTime.now());
 
   Future<void> _startTest() async {
     final cam = _cam;
@@ -181,6 +206,9 @@ class _MonitorPageState extends State<MonitorPage> {
       headingChangeDeg: summary?.headingChangeDeg,
       direction: summary?.direction,
       boxOnBoard: run.boxOnBoard(),
+      atStation: run.atStation(),
+      finalForwardM: summary?.forwardM,
+      finalRightM: summary?.rightM,
     );
     final v = evaluate(_task, m, expected: _expected);
     try {
@@ -189,7 +217,9 @@ class _MonitorPageState extends State<MonitorPage> {
       final stamp = start.toIso8601String().replaceAll(':', '-');
       final video = await store.addVideo(file.path, 'video_$stamp.mp4');
       final hash = await store.append({
+        'report_id': '${_task.name}_$stamp',
         'task': _task.name,
+        'source': 'robot',
         if (_task == TestTask.robotGuidance)
           'expected_direction': _expected.name,
         'start_ts': start.toIso8601String(),
@@ -236,81 +266,112 @@ class _MonitorPageState extends State<MonitorPage> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (!_connected)
-            FilledButton(
-              onPressed: _connect,
-              child: const Text('Connect to robot (simulated)'),
-            )
-          else
-            _LinkBanner(ok: _linkOk),
-          const SizedBox(height: 16),
-          _CameraView(
-            cam: _cam,
-            error: _camError,
-            markerVisible: _markerVisible,
-          ),
-          const SizedBox(height: 16),
-          _TelemetryGrid(
-            t: _last,
-            elapsed: running ? DateTime.now().difference(_runStart!) : null,
-            motion: _motionText,
-          ),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<TestTask>(
-            initialValue: _task,
-            decoration: const InputDecoration(labelText: 'Task'),
-            items: [
-              for (final t in TestTask.values)
-                DropdownMenuItem(value: t, child: Text(taskLabels[t]!)),
+      // One screen, no scrolling: the camera (or the verdict after a run) takes the space the controls leave.
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!_connected) ...[
+                FilledButton(onPressed: _connect, child: const Text('Connect')),
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Join the $robotSsid Wi-Fi first. It has no internet; '
+                    'keep the phone on it when Android asks.',
+                  ),
+                ),
+              ] else
+                _LinkBanner(
+                  ok: _linkOk,
+                  source: 'Robot UDP :$telemetryPort',
+                  link: _link,
+                  robot: _robot,
+                  onDisconnect: running ? null : _disconnect,
+                ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: _verdict != null && !running
+                    ? SingleChildScrollView(
+                        child: _VerdictCard(verdict: _verdict!, hash: _hash!),
+                      )
+                    : _CameraView(
+                        cam: _cam,
+                        error: _camError,
+                        markerVisible: _markerVisible,
+                        stationVisible: _stationVisible,
+                      ),
+              ),
+              const SizedBox(height: 8),
+              _TelemetryGrid(
+                t: _last,
+                elapsed: running ? DateTime.now().difference(_runStart!) : null,
+                motion: _motionText,
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<TestTask>(
+                      initialValue: _task,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Task'),
+                      items: [
+                        for (final t in TestTask.values)
+                          DropdownMenuItem(
+                            value: t,
+                            child: Text(taskLabels[t]!),
+                          ),
+                      ],
+                      onChanged: running
+                          ? null
+                          : (t) => setState(() => _task = t!),
+                    ),
+                  ),
+                  if (_task == TestTask.robotGuidance) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<Direction>(
+                        initialValue: _expected,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Direction',
+                        ),
+                        items: [
+                          for (final d in Direction.values)
+                            DropdownMenuItem(value: d, child: Text(d.name)),
+                        ],
+                        onChanged: running
+                            ? null
+                            : (d) => setState(() => _expected = d!),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    _error!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: !_connected || _cam == null
+                    ? null
+                    : (running ? _endTest : _startTest),
+                child: Text(running ? 'End Test' : 'Start Test'),
+              ),
             ],
-            onChanged: running ? null : (t) => setState(() => _task = t!),
           ),
-          if (_task == TestTask.robotGuidance)
-            DropdownButtonFormField<Direction>(
-              initialValue: _expected,
-              decoration: const InputDecoration(
-                labelText: 'Expected direction',
-              ),
-              items: [
-                for (final d in Direction.values)
-                  DropdownMenuItem(value: d, child: Text(d.name)),
-              ],
-              onChanged: running ? null : (d) => setState(() => _expected = d!),
-            ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: !_connected || _cam == null
-                ? null
-                : (running ? _endTest : _startTest),
-            child: Text(running ? 'End Test' : 'Start Test'),
-          ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 16),
-              child: Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-          if (_verdict != null) _VerdictCard(verdict: _verdict!, hash: _hash!),
-          if (_connected) ...[
-            const Divider(height: 32),
-            Text('Simulator', style: Theme.of(context).textTheme.titleSmall),
-            SwitchListTile(
-              title: const Text('Docked'),
-              value: _robot.docked,
-              onChanged: (v) => setState(() => _robot.setDocked(v)),
-            ),
-            SwitchListTile(
-              title: const Text('Drop link'),
-              value: _robot.dropLink,
-              onChanged: (v) => setState(() => _robot.dropLink = v),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -319,11 +380,12 @@ class _MonitorPageState extends State<MonitorPage> {
 class _CameraView extends StatelessWidget {
   final MarkerCamera? cam;
   final String? error;
-  final bool markerVisible;
+  final bool markerVisible, stationVisible;
   const _CameraView({
     required this.cam,
     required this.error,
     required this.markerVisible,
+    required this.stationVisible,
   });
 
   @override
@@ -336,11 +398,8 @@ class _CameraView extends StatelessWidget {
     if (c == null) return const Center(child: CircularProgressIndicator());
     return Stack(
       children: [
-        // Fixed height so the controls stay on screen; the preview is cropped
-        // to fill it. Portrait preview is 1 : aspectRatio (sensor is landscape).
-        SizedBox(
-          height: 280,
-          width: double.infinity,
+        // Fills the space the page gives it; the preview is cropped to fill it. Portrait preview is 1 : aspectRatio (sensor is landscape).
+        SizedBox.expand(
           child: ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: FittedBox(
@@ -361,6 +420,14 @@ class _CameraView extends StatelessWidget {
             label: Text(markerVisible ? 'Robot marker' : 'No robot marker'),
           ),
         ),
+        Positioned(
+          left: 8,
+          bottom: 8,
+          child: Chip(
+            avatar: Icon(stationVisible ? Icons.check_circle : Icons.search),
+            label: Text(stationVisible ? 'Station' : 'No station marker'),
+          ),
+        ),
       ],
     );
   }
@@ -368,16 +435,46 @@ class _CameraView extends StatelessWidget {
 
 class _LinkBanner extends StatelessWidget {
   final bool ok;
-  const _LinkBanner({required this.ok});
+  final String source;
+  final LinkMonitor link;
+  final RobotSource? robot;
+  final VoidCallback? onDisconnect;
+  const _LinkBanner({
+    required this.ok,
+    required this.source,
+    required this.link,
+    required this.robot,
+    required this.onDisconnect,
+  });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final r = robot;
+    final details = [
+      source,
+      '${link.received} packets',
+      if (link.gaps.isNotEmpty) '${link.gaps.length} gaps > 2 s',
+      if (link.stale > 0) '${link.stale} stale',
+      if (r is UdpRobot && r.badPackets > 0) '${r.badPackets} bad',
+      if (r is UdpRobot && r.warning != null) r.warning!,
+    ].join('  ·  ');
     return Card(
       color: ok ? cs.primaryContainer : cs.errorContainer,
       child: ListTile(
         leading: Icon(ok ? Icons.link : Icons.link_off),
-        title: Text(ok ? 'Connected' : 'Link lost (> 2 s)'),
+        title: Text(
+          ok
+              ? 'Connected'
+              : link.last == null
+              ? 'Waiting for telemetry'
+              : 'Link lost (> 2 s)',
+        ),
+        subtitle: Text(details),
+        trailing: TextButton(
+          onPressed: onDisconnect,
+          child: const Text('Disconnect'),
+        ),
       ),
     );
   }
@@ -409,7 +506,7 @@ class _TelemetryGrid extends StatelessWidget {
       crossAxisCount: 3,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      childAspectRatio: 1.6,
+      childAspectRatio: 2.2,
       children: [
         for (final e in cells.entries)
           Card(
@@ -435,7 +532,7 @@ class _VerdictCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Card(
-      margin: const EdgeInsets.only(top: 16),
+      margin: EdgeInsets.zero,
       color: verdict.passed ? cs.primaryContainer : cs.errorContainer,
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -460,15 +557,79 @@ class _VerdictCard extends StatelessWidget {
   }
 }
 
-class ReportsPage extends StatelessWidget {
+class ReportsPage extends StatefulWidget {
   final ReportStore store;
   const ReportsPage({super.key, required this.store});
 
   @override
+  State<ReportsPage> createState() => _ReportsPageState();
+}
+
+class _ReportsPageState extends State<ReportsPage> {
+  late Future<List<StoredReport>> _reports = widget.store.loadAll();
+
+  /// Video check per report file after Verify; absent until then.
+  Map<String, bool?>? _video;
+  bool _verifying = false;
+
+  Future<void> _verify() async {
+    setState(() => _verifying = true);
+    try {
+      final all = await widget.store.verifyAll();
+      final broken = all.where((e) => !e.report.valid).length;
+      final badVideo = all.where((e) => e.video == false).length;
+      setState(() {
+        _reports = Future.value([for (final e in all) e.report]);
+        _video = {for (final e in all) e.report.file: e.video};
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            broken == 0 && badVideo == 0
+                ? 'All ${all.length} reports and videos verified'
+                : '$broken reports fail the hash chain, $badVideo videos missing or changed',
+          ),
+        ),
+      );
+    } on FileSystemException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Verify failed: $e')));
+    } finally {
+      if (mounted) setState(() => _verifying = false);
+    }
+  }
+
+  Future<void> _share(StoredReport r) async {
+    final files = [XFile(widget.store.fileOf(r.file).path)];
+    final v = r.body['video'];
+    if (v is Map && v['file'] is String) {
+      try {
+        final f = widget.store.fileOf(v['file'] as String);
+        if (await f.exists()) files.add(XFile(f.path));
+      } on ArgumentError {
+        // Bad name in a tampered report: share the JSON only.
+      }
+    }
+    await SharePlus.instance.share(
+      ShareParams(files: files, subject: 'CDTP report ${r.file}'),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Reports')),
+    appBar: AppBar(
+      title: const Text('Reports'),
+      actions: [
+        TextButton(
+          onPressed: _verifying ? null : _verify,
+          child: Text(_verifying ? 'Verifying' : 'Verify'),
+        ),
+      ],
+    ),
     body: FutureBuilder<List<StoredReport>>(
-      future: store.loadAll(),
+      future: _reports,
       builder: (context, snap) {
         if (snap.hasError) {
           return Center(child: Text('Could not read reports: ${snap.error}'));
@@ -478,22 +639,34 @@ class ReportsPage extends StatelessWidget {
         }
         final reports = snap.data!.reversed.toList();
         if (reports.isEmpty) return const Center(child: Text('No reports yet'));
+        final err = Theme.of(context).colorScheme.error;
         return ListView(
           children: [
             for (final r in reports)
-              ListTile(
-                leading: Icon(
-                  r.valid ? Icons.verified : Icons.gpp_bad,
-                  color: r.valid ? null : Theme.of(context).colorScheme.error,
-                ),
-                title: Text(
-                  '${r.body['task'] ?? '?'}: ${r.body['result'] ?? '?'}',
-                ),
-                subtitle: Text(
-                  r.valid
-                      ? '${r.body['start_ts']}  ·  ${r.hash.substring(0, 12)}'
-                      : 'TAMPERED or corrupt: ${r.file}',
-                ),
+              Builder(
+                builder: (context) {
+                  final video = _video?[r.file];
+                  final ok = r.valid && video != false;
+                  return ListTile(
+                    leading: Icon(
+                      ok ? Icons.verified : Icons.gpp_bad,
+                      color: ok ? null : err,
+                    ),
+                    title: Text(
+                      '${r.body['task'] ?? '?'}: ${r.body['result'] ?? '?'}',
+                    ),
+                    subtitle: Text(
+                      !r.valid
+                          ? 'TAMPERED or corrupt: ${r.file}'
+                          : video == false
+                          ? 'Video missing or changed: ${r.file}'
+                          : '${r.body['start_ts']}  ·  ${r.hash.substring(0, 12)}'
+                                '${video == true ? '  ·  video ok' : ''}',
+                    ),
+                    trailing: const Icon(Icons.share),
+                    onTap: () => _share(r),
+                  );
+                },
               ),
           ],
         );
