@@ -20,6 +20,8 @@ QueueHandle_t glove_cmds;
 namespace {
 WiFiUDP udp;
 SeqFilter seq_filter;
+volatile uint32_t glove_seen_ms = 0;
+volatile bool glove_seen = false;
 const IPAddress BROADCAST(192, 168, 4, 255);
 
 bool from_glove(const uint8_t *mac) {
@@ -30,8 +32,11 @@ bool from_glove(const uint8_t *mac) {
 // Runs in the Wi-Fi task: validate, drop resends and heartbeats, hand the rest to the control task.
 void on_recv(const uint8_t *mac, const uint8_t *data, int len) {
     if (len != 2 || !from_glove(mac)) return;
+    uint32_t now = millis();
+    glove_seen_ms = now;
+    glove_seen = true;
     uint8_t seq = data[0], cmd = data[1];
-    if (cmd == CMD_HEARTBEAT || cmd > CMD_RIGHT || !seq_filter.accept(seq)) return;
+    if (cmd == CMD_HEARTBEAT || cmd > CMD_RIGHT || !seq_filter.accept(seq, now, SEQ_FORGET_MS)) return;
     xQueueSend(glove_cmds, &cmd, 0);
 }
 }  // namespace
@@ -39,7 +44,8 @@ void on_recv(const uint8_t *mac, const uint8_t *data, int len) {
 bool link_begin() {
     glove_cmds = xQueueCreate(8, sizeof(uint8_t));
     WiFi.mode(WIFI_AP);
-    if (!WiFi.softAP(AP_SSID, AP_PASSWORD, WIFI_CHANNEL)) return false;
+    const IPAddress ap(192, 168, 4, 1), mask(255, 255, 255, 0);   // L2 broadcasts to 192.168.4.255
+    if (!WiFi.softAPConfig(ap, ap, mask) || !WiFi.softAP(AP_SSID, AP_PASSWORD, WIFI_CHANNEL)) return false;
     esp_wifi_set_ps(WIFI_PS_NONE);
     if (esp_now_init() != ESP_OK) return false;
     esp_now_register_recv_cb(on_recv);
@@ -60,3 +66,5 @@ void link_send(const Telemetry &t) {
     udp.write((const uint8_t *)buf, n);
     udp.endPacket();
 }
+
+uint32_t link_glove_age_ms() { return glove_seen ? millis() - glove_seen_ms : UINT32_MAX; }

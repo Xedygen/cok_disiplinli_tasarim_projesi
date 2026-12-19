@@ -5,6 +5,9 @@
 
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+// First-order low-pass with time constant tau.
+inline float lowpass(float y, float x, float dt, float tau) { return y + (x - y) * (dt / (tau + dt)); }
+
 struct Pid {
     float kp, ki, kd, i_limit;
     float integral = 0;
@@ -37,24 +40,100 @@ struct ComplementaryFilter {
     }
 };
 
-// L1: drop resends of the same seq (glove repeats each command up to 3 times).
+// Rate of change of x over the last N samples (sliding window, updated every sample).
+template <int N>
+struct SlidingRate {
+    float xs[N] = {}, dts[N] = {};
+    int head = 0, count = 0;
+
+    float update(float x, float dt) {
+        float r = 0;
+        if (count > 0) {
+            int oldest = count < N ? 0 : head;
+            float span = dt;                              // time from the oldest sample to now
+            for (int i = 0; i < count; i++)
+                if (i != oldest) span += dts[i];
+            r = (x - xs[oldest]) / span;
+        }
+        xs[head] = x;
+        dts[head] = dt;
+        head = (head + 1) % N;
+        if (count < N) count++;
+        return r;
+    }
+};
+
+// A boolean input that only changes after n identical samples in a row.
+struct Debounce {
+    int n, run = 0;
+    bool state = false;
+    explicit Debounce(int samples) : n(samples) {}
+    bool update(bool raw) {
+        if (raw == state) run = 0;
+        else if (++run >= n) state = raw, run = 0;
+        return state;
+    }
+};
+
+// Single-channel encoder: each tick takes the sign of the motor command. Near zero the wheel is still turning the old
+// way (inertia, backlash), so small commands keep the previous direction.
+inline int8_t enc_dir(int8_t prev, float cmd, float min_cmd) {
+    return fabsf(cmd) < min_cmd ? prev : (cmd > 0 ? 1 : -1);
+}
+
+// L1: drop resends of the same seq (glove repeats each command up to 3 times within a few ms). The same seq after
+// forget_ms is a new command (glove rebooted, or 256 commands later).
 struct SeqFilter {
     int last = -1;
-    bool accept(uint8_t seq) {
-        if (seq == last) return false;
+    uint32_t last_ms = 0;
+    bool accept(uint8_t seq, uint32_t now_ms, uint32_t forget_ms) {
+        if (seq == last && now_ms - last_ms < forget_ms) return false;
         last = seq;
+        last_ms = now_ms;
         return true;
     }
 };
 
-enum class Steer { None, Left, Ahead, Right };
+// Repeating the motion still in progress adds to its target (2 x FORWARD = 1 m for C1); otherwise start from here.
+inline float chain_target(bool continuing, float target, float now, float step) {
+    return (continuing ? target : now) + step;
+}
+
+enum class Steer { None, Left, BearLeft, Ahead, BearRight, Right };
 
 // Pick a steering action from which IR receivers see the station beacon.
 inline Steer ir_steer(bool left, bool centre, bool right) {
-    if (centre && left == right) return Steer::Ahead;
-    if (left && !right) return Steer::Left;
-    if (right && !left) return Steer::Right;
-    return Steer::None;
+    if (left == right) return (centre || left) ? Steer::Ahead : Steer::None;   // L+R (with or without C) = ahead
+    if (centre) return left ? Steer::BearLeft : Steer::BearRight;
+    return left ? Steer::Left : Steer::Right;
+}
+
+// +1 = beacon last seen on the left, -1 = right. Search spins toward it.
+inline int steer_side(Steer st, int prev) {
+    if (st == Steer::Left || st == Steer::BearLeft) return 1;
+    if (st == Steer::Right || st == Steer::BearRight) return -1;
+    return prev;
+}
+
+struct DriveSp {
+    float v, yaw;   // m/s forward, deg/s left
+};
+
+// Docking setpoints for a steering action. `searching` = beacon lost long enough to start spinning.
+inline DriveSp dock_drive(Steer st, int side, bool searching, float speed, float turn, float search) {
+    switch (st) {
+        case Steer::Ahead: return {speed, 0};
+        case Steer::BearLeft: return {speed / 2, turn / 2};
+        case Steer::BearRight: return {speed / 2, -turn / 2};
+        case Steer::Left: return {0, turn};
+        case Steer::Right: return {0, -turn};
+        default: return {0, searching ? side * search : 0};
+    }
+}
+
+// IDLE/FAULT -> BALANCING: held upright, IMU working, not on the dock, battery above the alarm level.
+inline bool arm_ready(bool imu_ok, float tilt, float arm_tilt, bool contact, float vbat, float min_v) {
+    return imu_ok && fabsf(tilt) < arm_tilt && !contact && vbat >= min_v;
 }
 
 inline uint8_t battery_pct(float volts, float empty, float full) {

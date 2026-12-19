@@ -25,3 +25,4 @@ extern QueueHandle_t glove_cmds;
 
 bool link_begin();
 void link_send(const Telemetry &t);
+uint32_t link_glove_age_ms();   // since the last glove packet (command or heartbeat); UINT32_MAX = never

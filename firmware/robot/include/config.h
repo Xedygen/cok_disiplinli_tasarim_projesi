@@ -11,42 +11,56 @@ constexpr int PIN_STBY = 17;
 constexpr int PIN_ENC_L = 10, PIN_ENC_R = 11;                 // LM393 slot sensors, digital out
 constexpr int PIN_IR_L = 12, PIN_IR_C = 13, PIN_IR_R = 14;    // 38 kHz receivers, low while carrier is seen
 constexpr int PIN_DOCK = 21;                                  // detect pad, pulled up, low when touching the station
-constexpr int PIN_CHG_STAT = 18;                              // charger STAT (the LED is wired in hardware, R-C-6)
 constexpr int PIN_VBAT = 1;                                   // ADC1_CH0 through 100k / 22k divider
 
-constexpr bool CHG_STAT_ACTIVE_LOW = true;
+// XL4015 charger has no STAT pin (GPIO18 stays free): docked and below this counts as charging
+constexpr float CHG_FULL_V = 12.55f;
 constexpr float VBAT_DIVIDER = (100.0f + 22.0f) / 22.0f;
+constexpr float VBAT_SCALE = 1.0f;                            // trim: meter reading / `pins` reading
+// Bench test with no VBAT divider wired: GPIO1 floats, so use this motor supply voltage instead (duty cap, arming,
+// battery %). Set it to the supply on TB6612 VM. 0 = read the divider (normal build).
+constexpr float VBAT_FIXED_V = 0.0f;
+constexpr float VBAT_PRESENT_MIN_V = 5.0f;                    // below this the divider is taken as not connected
 
 // Flip if a motor or encoder runs backwards on the bench.
-constexpr bool MOTOR_L_REVERSED = false, MOTOR_R_REVERSED = true;
+constexpr bool MOTOR_L_REVERSED = false, MOTOR_R_REVERSED = false;
 
 // ---- IMU mounting: which MPU6050 axis points forward / up / along the axle, and the sign ----
-// Axis indices: 0 = X, 1 = Y, 2 = Z of the chip.
-constexpr int IMU_FWD_AXIS = 1, IMU_UP_AXIS = 2, IMU_AXLE_AXIS = 0;
-constexpr float IMU_FWD_SIGN = 1, IMU_UP_SIGN = 1, IMU_PITCH_GYRO_SIGN = -1, IMU_YAW_GYRO_SIGN = 1;
+// Axis indices: 0 = X, 1 = Y, 2 = Z of the chip. Sign +1 when that chip axis points to the robot's front / top.
+// IMU_PITCH_GYRO_SIGN: +1 if the axle axis points to the robot's left. Check with the `imu` bench command:
+// leaning forward must make accel pitch, pitch and pitch rate all positive.
+// As mounted on the robot: X up, Y to the front, Z along the axle (to the left). Measured at rest on the
+// back stand: acc (7330, 3640, -460) -> about -26 deg pitch.
+constexpr int IMU_FWD_AXIS = 1, IMU_UP_AXIS = 0, IMU_AXLE_AXIS = 2;
+constexpr float IMU_FWD_SIGN = 1, IMU_UP_SIGN = 1, IMU_PITCH_GYRO_SIGN = 1, IMU_YAW_GYRO_SIGN = 1;
 
 // ---- mechanics ----
 constexpr float WHEEL_D_M = 0.065f;
 constexpr float WHEEL_TRACK_M = 0.122f;
 constexpr int ENC_SLOTS = 20;                                 // printed disc; both edges counted
 constexpr float M_PER_TICK = 3.14159265f * WHEEL_D_M / (2 * ENC_SLOTS);
+constexpr uint32_t ENC_DEBOUNCE_US = 300;                     // LM393 edge chatter; real edges are >= ~5 ms apart
+constexpr float ENC_DIR_MIN_CMD = 0.05f;                      // tick sign only follows commands at least this big
 
 // ---- motors: 6 V TT motors on a 3S pack, so the duty is capped by measured battery voltage ----
-constexpr float MOTOR_V_MAX = 7.5f;
+constexpr float MOTOR_V_MAX = 6.0f;                           // motor rating; 7.0 max if recovery lacks torque
 constexpr uint32_t PWM_HZ = 20000;
 constexpr int PWM_BITS = 10;
-constexpr float MOTOR_DEADBAND = 0.06f;                       // duty below which the gearbox does not move
+constexpr float MOTOR_DEADBAND = 0.02f;                       // duty below which the gearbox does not move
 
 // ---- control loop ----
 constexpr float LOOP_HZ = 200.0f;
 constexpr float FILTER_ALPHA = 0.98f;                         // complementary filter, gyro weight
-constexpr float BALANCE_TRIM_DEG = -0.4f;                     // upright angle offset (model CoM lean), tune on robot
+constexpr float BALANCE_TRIM_DEG = 4.0f;                      // upright angle offset (model CoM lean), tune on robot
 constexpr float FAULT_TILT_DEG = 40.0f;                       // cut motors past this
 constexpr float ARM_TILT_DEG = 3.0f;                          // start balancing once held this upright...
 constexpr float ARM_HOLD_S = 0.5f;                            // ...for this long
+constexpr int IMU_FAIL_LIMIT = 5;                             // failed reads in a row before IMU lost -> FAULT
+constexpr float IMU_CAL_MAX_SPREAD_DPS = 4.0f;                // boot gyro calibration retries if it moved more
+constexpr float SPEED_WINDOW_S = 0.1f;                        // sliding window for encoder speed
 
 // Inner loop: tilt error -> duty
-constexpr float ANGLE_KP = 0.050f, ANGLE_KI = 0.0f, ANGLE_KD = 0.0015f;
+constexpr float ANGLE_KP = 0.070f, ANGLE_KI = 0.0f, ANGLE_KD = 0.0022f;
 // Outer loop: wheel speed error -> tilt setpoint
 constexpr float SPEED_KP = 6.0f, SPEED_KI = 2.0f, MAX_LEAN_DEG = 8.0f;
 // Position: distance error -> speed setpoint
@@ -57,20 +71,36 @@ constexpr float HEADING_KP = 3.0f, MAX_YAW_DPS = 90.0f, YAW_RATE_KP = 0.004f;
 // ---- motion commands (L1, R-B-3) ----
 constexpr float STEP_M = 0.5f;
 constexpr float TURN_DEG = 90.0f;
+constexpr float MOVE_TIMEOUT_S = 8.0f;                        // MANUAL gives up and holds where it is
+constexpr float SETTLE_M = 0.03f, SETTLE_DEG = 5.0f, SETTLE_MPS = 0.05f;   // target reached
+constexpr uint32_t SEQ_FORGET_MS = 1000;                      // same seq after this long = new command
 
 // ---- docking (L3) ----
 constexpr float IR_WINDOW_S = 0.1f;
 constexpr uint32_t IR_SEEN_EDGES = 20;                        // per window; full reception is ~80
-constexpr float DOCK_ARM_S = 1.0f;                            // beacon seen this long while holding -> start docking
+constexpr float DOCK_ARM_S = 6.0f;                            // beacon seen this long while holding -> start docking
+                                                              // (> the 5 s wait at the C5 target)
+constexpr float DOCK_LOST_S = 0.5f;                           // beacon gone this long -> search spin
 constexpr float DOCK_SPEED_MPS = 0.08f;
 constexpr float DOCK_TURN_DPS = 30.0f;
 constexpr float DOCK_SEARCH_DPS = 25.0f;
 constexpr float DOCK_TIMEOUT_S = 25.0f;
 constexpr float DOCK_PUSH_DEG = 3.0f;                         // lean onto the pins before cutting motors
 constexpr float DOCK_PUSH_S = 0.3f;
+constexpr int DOCK_DEBOUNCE_LOOPS = 3;                        // detect pad must read the same this many loops
+constexpr float DOCK_IDLE_CONTACT_S = 1.0f;                   // powered up resting on the dock -> DOCKED
 
 // ---- links ----
 constexpr uint8_t WIFI_CHANNEL = 1;                           // ESP-NOW and SoftAP share it (D3)
 constexpr uint16_t TELEMETRY_PORT = 4210;                     // UDP broadcast to 192.168.4.255 (L2)
 constexpr uint32_t TELEMETRY_MS = 200;
-constexpr float BATT_EMPTY_V = 10.5f, BATT_FULL_V = 12.6f;
+constexpr float BATT_EMPTY_V = 10.5f, BATT_FULL_V = 12.6f;    // battery_pct 0..100
+constexpr float BATT_MIN_ARM_V = 10.5f;                       // won't start balancing below (3.5 V/cell); 0 disables
+constexpr float BATT_WARN_V = 10.8f;                          // console warning below
+constexpr float VBAT_TAU_FAST_S = 0.3f;                       // filter for the motor duty cap
+constexpr float VBAT_TAU_SLOW_S = 5.0f;                       // filter for battery_pct and arming
+
+// ---- serial bench console ----
+constexpr float BENCH_MAX_CMD = 0.4f;                         // motor test command limit (of the capped duty)
+constexpr uint32_t BENCH_MAX_MS = 3000;                       // motor test stops by itself after this
+constexpr uint32_t BENCH_STREAM_S = 10, BENCH_STREAM_MAX_S = 60;

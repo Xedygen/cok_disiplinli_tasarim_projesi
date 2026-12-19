@@ -1,6 +1,7 @@
 #include "robot.h"
 
 #include <Arduino.h>
+#include <esp_timer.h>
 
 #include "config.h"
 #include "drive.h"
@@ -9,23 +10,35 @@
 
 namespace {
 constexpr float DT = 1.0f / LOOP_HZ;
-constexpr float SPEED_WINDOW_S = 0.05f;
-constexpr int IMU_FAIL_LIMIT = 5;
-constexpr float SETTLE_M = 0.03f, SETTLE_DEG = 5.0f, SETTLE_MPS = 0.05f;
-constexpr float DOCK_LOST_S = 0.5f;
+constexpr int SPEED_SAMPLES = (int)(SPEED_WINDOW_S * LOOP_HZ + 0.5f);
+constexpr int IR_WINDOW_LOOPS = (int)(IR_WINDOW_S * LOOP_HZ + 0.5f);
+constexpr int VBAT_EVERY_LOOPS = 10;                       // 20 Hz ADC reads
+constexpr float VBAT_DT = VBAT_EVERY_LOOPS * DT;
 
+// Free-running edge counters, written only by the ISRs; readers take differences (no reset race).
 volatile uint32_t ir_edges[3] = {0, 0, 0};
 void IRAM_ATTR on_ir_l() { ir_edges[0]++; }
 void IRAM_ATTR on_ir_c() { ir_edges[1]++; }
 void IRAM_ATTR on_ir_r() { ir_edges[2]++; }
 
-portMUX_TYPE tele_mux = portMUX_INITIALIZER_UNLOCKED;
+// Shared with the console task (core 0). Everything below `mux` is guarded by it.
+portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 Telemetry tele = {};
+RobotDebug dbg = {};
+bool bench_on = false;
+int bench_side = 0;
+float bench_cmd = 0;
+uint32_t bench_until = 0;
+Tuning tune = {ANGLE_KP,         ANGLE_KI,     ANGLE_KD,       SPEED_KP,    SPEED_KI,
+               BALANCE_TRIM_DEG, MAX_LEAN_DEG, MOTOR_DEADBAND, MOTOR_V_MAX, YAW_RATE_KP};
 
 struct Sensors {
-    ImuSample imu;
-    float x, v, heading, vbat;
+    ImuSample imu;      // last good sample
+    bool imu_ok;
+    float tilt;         // pitch - trim: 0 at the balance point
+    float x, v, heading, vbat_fast, vbat_slow;
     bool ir[3];
+    uint16_t ir_window[3];
     bool contact, charging;
 };
 
@@ -39,65 +52,88 @@ uint8_t last_cmd = CMD_STOP;
 Targets tgt = {};
 Pid angle_pid(ANGLE_KP, ANGLE_KI, ANGLE_KD, 50);
 Pid speed_pid(SPEED_KP, SPEED_KI, 0, MAX_LEAN_DEG / (SPEED_KI > 0 ? SPEED_KI : 1));
-float t_arm = 0, t_beacon = 0, t_dock = 0, t_lost = 0, t_push = -1;
+Tuning tn = tune;   // control task's copy, refreshed every loop
+float t_arm = 0, t_beacon = 0, t_dock = 0, t_lost = 0, t_push = -1, t_move = 0, t_dock_contact = 0;
+bool dock_armed = true;   // cleared by a docking timeout or leaving the dock; the next glove command sets it
+int search_side = 1;
+uint32_t late_loops = 0;
+
+bool is_active(Mode m) { return m == MODE_BALANCING || m == MODE_MANUAL || m == MODE_DOCKING; }
 
 // ---------------------------------------------------------------- sensing
-void sense(Sensors &s) {
-    static float heading = 0, x_win = 0, t_win = 0, t_ir = 0, vbat = BATT_FULL_V, v = 0;
-    static int imu_fails = 0;
-    static bool ir_seen[3] = {false, false, false};
+void sense(Sensors &s, float dt) {
+    static ImuSample last = {};
+    static int imu_fails = IMU_FAIL_LIMIT;                 // lost until the first good read
+    static float heading = 0, vbat_fast = -1, vbat_slow = -1;
+    static SlidingRate<SPEED_SAMPLES> speed;
+    static Debounce contact(DOCK_DEBOUNCE_LOOPS);
+    static uint32_t ir_prev[3] = {0, 0, 0}, loops = 0;
+    static uint16_t ir_win[3] = {0, 0, 0};
 
-    s.imu = imu_read(DT);
-    imu_fails = s.imu.ok ? 0 : imu_fails + 1;
-    if (imu_fails >= IMU_FAIL_LIMIT) s.imu.ok = false;
-    heading = wrap180(heading + s.imu.yaw_dps * DT);
+    ImuSample r = imu_read(dt);
+    if (r.ok) last = r, imu_fails = 0;
+    else if (imu_fails < IMU_FAIL_LIMIT) imu_fails++;      // ride through a glitch on the last good sample
+    s.imu = last;
+    s.imu_ok = imu_fails < IMU_FAIL_LIMIT;
+    s.tilt = last.pitch_deg - tn.trim;
+    heading = wrap180(heading + last.yaw_dps * dt);
     s.heading = heading;
     s.x = (drive_left_m() + drive_right_m()) / 2;
+    s.v = speed.update(s.x, dt);
 
-    t_win += DT;
-    if (t_win >= SPEED_WINDOW_S) {                 // encoder speed over a window; per-loop ticks are too coarse
-        v = (s.x - x_win) / t_win;
-        x_win = s.x;
-        t_win = 0;
-    }
-    s.v = v;
-    t_ir += DT;
-    if (t_ir >= IR_WINDOW_S) {
+    loops++;
+    if (loops % IR_WINDOW_LOOPS == 0) {
         for (int i = 0; i < 3; i++) {
-            ir_seen[i] = ir_edges[i] >= IR_SEEN_EDGES;
-            ir_edges[i] = 0;
+            uint32_t now = ir_edges[i];
+            uint32_t n = now - ir_prev[i];                 // unsigned: wrap-safe
+            ir_prev[i] = now;
+            ir_win[i] = n > 0xFFFF ? 0xFFFF : (uint16_t)n;
         }
-        t_ir = 0;
-        vbat = 0.9f * vbat + 0.1f * analogReadMilliVolts(PIN_VBAT) * VBAT_DIVIDER / 1000.0f;
     }
-    for (int i = 0; i < 3; i++) s.ir[i] = ir_seen[i];
-    s.vbat = vbat;
-    s.contact = digitalRead(PIN_DOCK) == LOW;
-    s.charging = digitalRead(PIN_CHG_STAT) == (CHG_STAT_ACTIVE_LOW ? LOW : HIGH);
+    for (int i = 0; i < 3; i++) {
+        s.ir_window[i] = ir_win[i];
+        s.ir[i] = ir_win[i] >= IR_SEEN_EDGES;
+    }
+
+    if (loops % VBAT_EVERY_LOOPS == 1 || vbat_fast < 0) {
+        float v = VBAT_FIXED_V > 0 ? VBAT_FIXED_V
+                                   : analogReadMilliVolts(PIN_VBAT) * VBAT_DIVIDER * VBAT_SCALE / 1000.0f;
+        if (vbat_fast < 0) vbat_fast = vbat_slow = v;     // prime with the first reading
+        vbat_fast = lowpass(vbat_fast, v, VBAT_DT, VBAT_TAU_FAST_S);
+        vbat_slow = lowpass(vbat_slow, v, VBAT_DT, VBAT_TAU_SLOW_S);
+    }
+    s.vbat_fast = vbat_fast;
+    s.vbat_slow = vbat_slow;
+    s.contact = contact.update(digitalRead(PIN_DOCK) == LOW);
+    s.charging = s.contact && vbat_slow < CHG_FULL_V;
 }
 
 // ---------------------------------------------------------------- modes
 void enter(Mode m, const Sensors &s) {
-    if (m == MODE_BALANCING || m == MODE_MANUAL || m == MODE_DOCKING) {
-        if (mode != MODE_BALANCING && mode != MODE_MANUAL && mode != MODE_DOCKING) {
+    if (is_active(m)) {
+        if (!is_active(mode)) {
             angle_pid.reset();
             speed_pid.reset();
         }
         if (m == MODE_BALANCING) tgt = {s.x, s.heading, 0, 0, 0};
     }
     if (m == MODE_DOCKING) t_dock = t_lost = 0, t_push = -1;
+    t_beacon = 0;
     mode = m;
 }
 
 void apply_glove(uint8_t cmd, const Sensors &s) {
-    last_cmd = cmd;
+    bool cont = mode == MODE_MANUAL && cmd == last_cmd;     // same motion still running: extend it
     switch (cmd) {
-        case CMD_FORWARD: tgt.x = s.x + STEP_M; break;
-        case CMD_BACKWARD: tgt.x = s.x - STEP_M; break;
-        case CMD_LEFT: tgt.heading = wrap180(s.heading + TURN_DEG); break;
-        case CMD_RIGHT: tgt.heading = wrap180(s.heading - TURN_DEG); break;
+        case CMD_FORWARD: tgt.x = chain_target(cont, tgt.x, s.x, STEP_M); break;
+        case CMD_BACKWARD: tgt.x = chain_target(cont, tgt.x, s.x, -STEP_M); break;
+        case CMD_LEFT: tgt.heading = wrap180(chain_target(cont, tgt.heading, s.heading, TURN_DEG)); break;
+        case CMD_RIGHT: tgt.heading = wrap180(chain_target(cont, tgt.heading, s.heading, -TURN_DEG)); break;
         default: tgt.x = s.x; tgt.heading = s.heading; break;   // STOP: hold here
     }
+    last_cmd = cmd;
+    t_move = 0;
+    t_beacon = 0;
     mode = cmd == CMD_STOP ? MODE_BALANCING : MODE_MANUAL;
 }
 
@@ -106,84 +142,149 @@ void handle_glove(const Sensors &s) {
     while (xQueueReceive(glove_cmds, &cmd, 0) == pdTRUE) {
         if (mode == MODE_DOCKING) continue;                     // R-C-2: no glove guidance while docking
         if (mode == MODE_DOCKED) {
-            if (cmd != CMD_BACKWARD) continue;                  // C3.4: pulled away with the glove
+            if (cmd != CMD_BACKWARD || !s.imu_ok) continue;     // C3.4: pulled away with the glove
             enter(MODE_BALANCING, s);
+            apply_glove(cmd, s);
+            dock_armed = false;                                 // don't drive straight back in
+            continue;
         }
-        if (mode == MODE_BALANCING || mode == MODE_MANUAL) apply_glove(cmd, s);
+        if (mode != MODE_BALANCING && mode != MODE_MANUAL) continue;
+        apply_glove(cmd, s);
+        dock_armed = true;
     }
 }
 
-void hold_targets(const Sensors &s) {
+void hold_targets(const Sensors &s, float dt) {
     float ex = tgt.x - s.x, eh = wrap180(tgt.heading - s.heading);
     tgt.v_sp = clampf(POS_KP * ex, -MAX_SPEED_MPS, MAX_SPEED_MPS);
     tgt.yaw_sp = clampf(HEADING_KP * eh, -MAX_YAW_DPS, MAX_YAW_DPS);
     tgt.lean_extra = 0;
-    if (mode == MODE_MANUAL && fabsf(ex) < SETTLE_M && fabsf(eh) < SETTLE_DEG && fabsf(s.v) < SETTLE_MPS)
-        mode = MODE_BALANCING;
+    if (mode == MODE_MANUAL) {
+        t_move += dt;
+        bool reached = fabsf(ex) < SETTLE_M && fabsf(eh) < SETTLE_DEG && fabsf(s.v) < SETTLE_MPS;
+        if (reached) mode = MODE_BALANCING;
+        else if (t_move > MOVE_TIMEOUT_S) enter(MODE_BALANCING, s);   // blocked: hold where it is
+    }
     bool beacon = s.ir[0] || s.ir[1] || s.ir[2];
-    t_beacon = (mode == MODE_BALANCING && beacon) ? t_beacon + DT : 0;
+    t_beacon = (mode == MODE_BALANCING && beacon && dock_armed) ? t_beacon + dt : 0;
     if (t_beacon >= DOCK_ARM_S) enter(MODE_DOCKING, s);
 }
 
-void dock_targets(const Sensors &s) {
-    t_dock += DT;
+void dock_targets(const Sensors &s, float dt) {
+    t_dock += dt;
     tgt.lean_extra = 0;
     if (s.contact || t_push >= 0) {                              // lean onto the pins, then let go (R-C-5)
-        t_push = t_push < 0 ? 0 : t_push + DT;
+        t_push = t_push < 0 ? 0 : t_push + dt;
         tgt.v_sp = 0, tgt.yaw_sp = 0, tgt.lean_extra = DOCK_PUSH_DEG;
-        if (t_push >= DOCK_PUSH_S) mode = MODE_DOCKED;
+        if (t_push >= DOCK_PUSH_S) {
+            if (s.contact) mode = MODE_DOCKED;
+            else t_push = -1;                                    // bounced off: keep approaching
+        }
         return;
     }
     Steer st = ir_steer(s.ir[0], s.ir[1], s.ir[2]);
-    t_lost = st == Steer::None ? t_lost + DT : 0;
-    tgt.v_sp = st == Steer::Ahead ? DOCK_SPEED_MPS : 0;
-    tgt.yaw_sp = st == Steer::Left ? DOCK_TURN_DPS : st == Steer::Right ? -DOCK_TURN_DPS
-               : (st == Steer::None && t_lost > DOCK_LOST_S) ? DOCK_SEARCH_DPS : 0;
-    if (t_dock > DOCK_TIMEOUT_S) enter(MODE_BALANCING, s);
+    search_side = steer_side(st, search_side);
+    t_lost = st == Steer::None ? t_lost + dt : 0;
+    DriveSp sp = dock_drive(st, search_side, t_lost > DOCK_LOST_S, DOCK_SPEED_MPS, DOCK_TURN_DPS, DOCK_SEARCH_DPS);
+    tgt.v_sp = sp.v;
+    tgt.yaw_sp = sp.yaw;
+    if (t_dock > DOCK_TIMEOUT_S) {
+        enter(MODE_BALANCING, s);
+        dock_armed = false;                                      // no endless retry loop; next glove command re-arms
+    }
 }
 
 // ---------------------------------------------------------------- control
-void balance(const Sensors &s) {
-    float lean_sp = clampf(speed_pid.update(tgt.v_sp - s.v, 0, DT), -MAX_LEAN_DEG, MAX_LEAN_DEG) + tgt.lean_extra;
-    float u = angle_pid.update(s.imu.pitch_deg - BALANCE_TRIM_DEG - lean_sp, s.imu.pitch_dps, DT);
-    float turn = YAW_RATE_KP * (tgt.yaw_sp - s.imu.yaw_dps);
-    drive_set(clampf(u - turn, -1, 1), clampf(u + turn, -1, 1), s.vbat);
+void balance(const Sensors &s, float dt) {
+    float lean_sp = clampf(speed_pid.update(tgt.v_sp - s.v, 0, dt), -tn.max_lean, tn.max_lean) + tgt.lean_extra;
+    float u = angle_pid.update(s.tilt - lean_sp, s.imu.pitch_dps, dt);
+    float turn = tn.yaw_kp * (tgt.yaw_sp - s.imu.yaw_dps);
+    drive_set(clampf(u - turn, -1, 1), clampf(u + turn, -1, 1), s.vbat_fast);
 }
 
-void step() {
+void bench_step(const Sensors &s) {
+    portENTER_CRITICAL(&mux);
+    bool run = (int32_t)(bench_until - millis()) > 0;
+    int side = bench_side;
+    float cmd = bench_cmd;
+    portEXIT_CRITICAL(&mux);
+    if (run) drive_set(side == 0 ? cmd : 0, side == 1 ? cmd : 0, s.vbat_fast);
+    else drive_off();
+}
+
+void apply_tuning() {
+    portENTER_CRITICAL(&mux);
+    tn = tune;
+    portEXIT_CRITICAL(&mux);
+    angle_pid.kp = tn.kp, angle_pid.ki = tn.ki, angle_pid.kd = tn.kd;
+    speed_pid.kp = tn.skp, speed_pid.ki = tn.ski;
+    speed_pid.i_limit = tn.max_lean / (tn.ski > 0 ? tn.ski : 1);
+    drive_set_limits(tn.deadband, tn.v_max);
+}
+
+void step(float dt) {
+    apply_tuning();
     Sensors s;
-    sense(s);
-    bool active = mode == MODE_BALANCING || mode == MODE_MANUAL || mode == MODE_DOCKING;
-    float tilt = fabsf(s.imu.pitch_deg - BALANCE_TRIM_DEG);
+    sense(s, dt);
 
-    if (!s.imu.ok || (active && tilt > FAULT_TILT_DEG)) mode = MODE_FAULT;   // cut motors (fallen or IMU lost)
-    if (mode == MODE_IDLE || mode == MODE_FAULT) {              // wait until someone holds it upright
-        t_arm = (s.imu.ok && tilt < ARM_TILT_DEG) ? t_arm + DT : 0;
-        if (t_arm >= ARM_HOLD_S) {
-            t_arm = 0;
-            enter(MODE_BALANCING, s);
+    portENTER_CRITICAL(&mux);
+    bool bench = bench_on;
+    portEXIT_CRITICAL(&mux);
+
+    if (bench) {
+        mode = MODE_IDLE;
+        uint8_t drop;
+        while (xQueueReceive(glove_cmds, &drop, 0) == pdTRUE) {}
+        bench_step(s);
+    } else {
+        if (is_active(mode) && (!s.imu_ok || fabsf(s.tilt) > FAULT_TILT_DEG))
+            mode = MODE_FAULT;                                   // fallen or IMU lost: cut motors
+        if (mode == MODE_IDLE || mode == MODE_FAULT) {
+            bool ready = arm_ready(s.imu_ok, s.tilt, ARM_TILT_DEG, s.contact, s.vbat_slow, BATT_MIN_ARM_V);
+            t_arm = ready ? t_arm + dt : 0;
+            t_dock_contact = (mode == MODE_IDLE && s.contact) ? t_dock_contact + dt : 0;
+            if (t_arm >= ARM_HOLD_S) {
+                t_arm = 0;
+                enter(MODE_BALANCING, s);
+            } else if (t_dock_contact >= DOCK_IDLE_CONTACT_S) {
+                t_dock_contact = 0;
+                mode = MODE_DOCKED;                              // powered up resting on the dock
+            }
         }
+        if (mode == MODE_DOCKED && !s.contact) {
+            mode = MODE_IDLE;                                    // lifted off the dock by hand
+            dock_armed = false;
+        }
+        handle_glove(s);
+        if (mode == MODE_DOCKING) dock_targets(s, dt);
+        else if (mode == MODE_BALANCING || mode == MODE_MANUAL) hold_targets(s, dt);
+        if (is_active(mode)) balance(s, dt);
+        else drive_off();                                        // IDLE, FAULT, DOCKED: motors off, STBY low
     }
-    handle_glove(s);
-    active = mode == MODE_BALANCING || mode == MODE_MANUAL || mode == MODE_DOCKING;
-    if (active) {
-        if (mode == MODE_DOCKING) dock_targets(s);
-        else hold_targets(s);
-    }
-    if (mode == MODE_BALANCING || mode == MODE_MANUAL || mode == MODE_DOCKING) balance(s);
-    else drive_off();                                            // IDLE, FAULT, DOCKED: motors off
 
-    portENTER_CRITICAL(&tele_mux);
-    tele = {millis(), s.imu.pitch_deg - BALANCE_TRIM_DEG, s.charging, battery_pct(s.vbat, BATT_EMPTY_V, BATT_FULL_V),
-            (uint8_t)mode, last_cmd};
-    portEXIT_CRITICAL(&tele_mux);
+    RobotDebug d = {(uint8_t)mode, bench, s.imu_ok, s.contact, s.charging, dock_armed, s.tilt, s.imu.accel_pitch,
+                    s.imu.pitch_dps, s.imu.yaw_dps, s.heading, s.x, s.v, s.vbat_fast, s.vbat_slow,
+                    {s.imu.accel_raw[0], s.imu.accel_raw[1], s.imu.accel_raw[2]},
+                    {s.imu.gyro_dps[0], s.imu.gyro_dps[1], s.imu.gyro_dps[2]},
+                    {s.ir_window[0], s.ir_window[1], s.ir_window[2]}, late_loops};
+    Telemetry t = {millis(), s.tilt, s.charging, battery_pct(s.vbat_slow, BATT_EMPTY_V, BATT_FULL_V), (uint8_t)mode,
+                   last_cmd};
+    portENTER_CRITICAL(&mux);
+    tele = t;
+    dbg = d;
+    portEXIT_CRITICAL(&mux);
 }
 
 void control_task(void *) {
     TickType_t wake = xTaskGetTickCount();
-    const TickType_t period = pdMS_TO_TICKS(1000.0f / LOOP_HZ);
+    const TickType_t period = pdMS_TO_TICKS(1000 / (int)LOOP_HZ);
+    int64_t prev = esp_timer_get_time();
     for (;;) {
-        step();
+        int64_t now = esp_timer_get_time();
+        float dt = (now - prev) * 1e-6f;
+        prev = now;
+        if (dt > 1.5f * DT) late_loops++;
+        step(clampf(dt, 0.5f * DT, 4 * DT));
         vTaskDelayUntil(&wake, period);
     }
 }
@@ -193,18 +294,66 @@ void robot_begin() {
     pinMode(PIN_IR_L, INPUT_PULLUP);
     pinMode(PIN_IR_C, INPUT_PULLUP);
     pinMode(PIN_IR_R, INPUT_PULLUP);
-    attachInterrupt(PIN_IR_L, on_ir_l, FALLING);
+    attachInterrupt(PIN_IR_L, on_ir_l, FALLING);   // receivers pull low while the carrier is present
     attachInterrupt(PIN_IR_C, on_ir_c, FALLING);
     attachInterrupt(PIN_IR_R, on_ir_r, FALLING);
     pinMode(PIN_DOCK, INPUT_PULLUP);
-    pinMode(PIN_CHG_STAT, INPUT_PULLUP);
     analogSetPinAttenuation(PIN_VBAT, ADC_11db);
     xTaskCreatePinnedToCore(control_task, "control", 4096, nullptr, configMAX_PRIORITIES - 2, nullptr, 1);
 }
 
 Telemetry robot_telemetry() {
-    portENTER_CRITICAL(&tele_mux);
+    portENTER_CRITICAL(&mux);
     Telemetry t = tele;
-    portEXIT_CRITICAL(&tele_mux);
+    portEXIT_CRITICAL(&mux);
     return t;
+}
+
+RobotDebug robot_debug() {
+    portENTER_CRITICAL(&mux);
+    RobotDebug d = dbg;
+    portEXIT_CRITICAL(&mux);
+    return d;
+}
+
+bool robot_bench(bool on) {
+    bool ok = true;
+    portENTER_CRITICAL(&mux);
+    if (on && is_active((Mode)dbg.mode) && !bench_on) ok = false;   // never drop a balancing robot
+    else bench_on = on, bench_until = millis();                     // any running motor test stops
+    portEXIT_CRITICAL(&mux);
+    return ok;
+}
+
+bool robot_bench_motor(int side, float cmd, uint32_t ms) {
+    portENTER_CRITICAL(&mux);
+    bool ok = bench_on && (side == 0 || side == 1);
+    if (ok) {
+        bench_side = side;
+        bench_cmd = clampf(cmd, -BENCH_MAX_CMD, BENCH_MAX_CMD);
+        bench_until = millis() + (ms < BENCH_MAX_MS ? ms : BENCH_MAX_MS);
+    }
+    portEXIT_CRITICAL(&mux);
+    return ok;
+}
+
+void robot_bench_stop() {
+    portENTER_CRITICAL(&mux);
+    bench_until = millis();
+    portEXIT_CRITICAL(&mux);
+}
+
+uint32_t robot_ir_edges(int i) { return ir_edges[i]; }
+
+Tuning robot_tuning() {
+    portENTER_CRITICAL(&mux);
+    Tuning t = tune;
+    portEXIT_CRITICAL(&mux);
+    return t;
+}
+
+void robot_set_tuning(const Tuning &t) {
+    portENTER_CRITICAL(&mux);
+    tune = t;
+    portEXIT_CRITICAL(&mux);
 }

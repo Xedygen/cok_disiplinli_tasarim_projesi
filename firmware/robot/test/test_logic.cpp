@@ -20,20 +20,72 @@ int main() {
     assert(f.angle > before + 0.9f);                      // follows the gyro short-term
 
     SeqFilter s;
-    assert(s.accept(5) && !s.accept(5) && !s.accept(5) && s.accept(6) && s.accept(5));
+    assert(s.accept(5, 0, 1000) && !s.accept(5, 3, 1000) && !s.accept(5, 6, 1000));   // resends dropped
+    assert(s.accept(6, 10, 1000) && s.accept(5, 20, 1000));
+    assert(!s.accept(5, 900, 1000) && s.accept(5, 1100, 1000));                    // same seq much later = new
 
+    // Steering: all six cases, including L+R without C (beacon straight ahead, centre shadowed).
     assert(ir_steer(false, true, false) == Steer::Ahead);
     assert(ir_steer(true, true, true) == Steer::Ahead);
-    assert(ir_steer(true, true, false) == Steer::Left);
+    assert(ir_steer(true, false, true) == Steer::Ahead);
+    assert(ir_steer(true, true, false) == Steer::BearLeft);
+    assert(ir_steer(false, true, true) == Steer::BearRight);
+    assert(ir_steer(true, false, false) == Steer::Left);
     assert(ir_steer(false, false, true) == Steer::Right);
     assert(ir_steer(false, false, false) == Steer::None);
-    assert(ir_steer(true, false, true) == Steer::None);
+    assert(steer_side(Steer::BearRight, 1) == -1 && steer_side(Steer::Left, -1) == 1);
+    assert(steer_side(Steer::None, -1) == -1 && steer_side(Steer::Ahead, 1) == 1);   // keeps last side
+
+    DriveSp d = dock_drive(Steer::Ahead, 1, false, 0.08f, 30, 25);
+    assert(near(d.v, 0.08f) && near(d.yaw, 0));
+    d = dock_drive(Steer::BearLeft, 1, false, 0.08f, 30, 25);
+    assert(near(d.v, 0.04f) && near(d.yaw, 15));                    // positive yaw = left
+    d = dock_drive(Steer::Right, 1, false, 0.08f, 30, 25);
+    assert(near(d.v, 0) && near(d.yaw, -30));
+    d = dock_drive(Steer::None, -1, false, 0.08f, 30, 25);
+    assert(near(d.v, 0) && near(d.yaw, 0));                         // brief dropout: hold still
+    d = dock_drive(Steer::None, -1, true, 0.08f, 30, 25);
+    assert(near(d.v, 0) && near(d.yaw, -25));                       // searching: spin toward last side
+
+    // Arming: upright, IMU ok, off the dock, battery high enough.
+    assert(arm_ready(true, 1, 3, false, 11.5f, 10.5f));
+    assert(!arm_ready(false, 1, 3, false, 11.5f, 10.5f));
+    assert(!arm_ready(true, 4, 3, false, 11.5f, 10.5f));
+    assert(!arm_ready(true, 1, 3, true, 11.5f, 10.5f));
+    assert(!arm_ready(true, 1, 3, false, 10.2f, 10.5f));
+
+    // Chained steps: FORWARD while FORWARD is still running adds 0.5 m to the target (C1: 2 x FORWARD = 1 m).
+    float tx = chain_target(false, 0, 0.2f, 0.5f);
+    assert(near(tx, 0.7f) && near(chain_target(true, tx, 0.4f, 0.5f), 1.2f));
+
+    // Debounce: needs 3 identical samples to change.
+    Debounce db(3);
+    assert(!db.update(true) && !db.update(true) && db.update(true));
+    assert(db.update(false) && db.update(true) && db.update(false) && db.update(false) && !db.update(false));
+
+    // Encoder direction follows commands above the threshold, keeps the last one below it.
+    assert(enc_dir(1, -0.5f, 0.05f) == -1 && enc_dir(-1, 0.02f, 0.05f) == -1 && enc_dir(-1, 0.3f, 0.05f) == 1);
+
+    // Sliding speed: 1 m/s ramp sampled at 200 Hz, also with jittery dt.
+    SlidingRate<20> sr;
+    float x = 0, v = 0;
+    for (int i = 0; i < 100; i++) {
+        float dt = (i % 2) ? 0.004f : 0.006f;
+        x += 1.0f * dt;
+        v = sr.update(x, dt);
+    }
+    assert(near(v, 1.0f, 1e-3f));
+
+    // Low-pass: settles to the input, tau sets the speed.
+    float y = 0;
+    for (int i = 0; i < 100; i++) y = lowpass(y, 12, 0.05f, 5.0f);   // 5 s at tau 5 s -> ~63 %
+    assert(y > 7.0f && y < 8.2f);
 
     assert(battery_pct(12.6f, 10.5f, 12.6f) == 100 && battery_pct(9, 10.5f, 12.6f) == 0);
     assert(battery_pct(11.55f, 10.5f, 12.6f) == 50);
 
     assert(motor_duty(0, 12, 7.5f, 0.06f) == 0);
-    assert(near(motor_duty(1, 12.6f, 7.5f, 0.06f), 7.5f / 12.6f));    // full command never exceeds 7.5 V
+    assert(near(motor_duty(1, 12.6f, 6.0f, 0.06f), 6.0f / 12.6f));    // full command never exceeds 6 V
     assert(motor_duty(-0.5f, 12, 7.5f, 0.06f) < 0);
     assert(near(motor_duty(0.01f, 15, 7.5f, 0.1f), (0.1f + 0.9f * 0.01f) * 0.5f));
 

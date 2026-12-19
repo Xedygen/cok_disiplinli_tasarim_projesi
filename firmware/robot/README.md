@@ -1,19 +1,23 @@
 # Robot firmware (Modules A, C-docking, E)
 
-Balance loop, motion commands, autonomous docking and telemetry. ESP32-S3 N8R2, Arduino on PlatformIO.
+Balance loop, motion commands, autonomous docking, telemetry and a Serial bench console. ESP32-S3-DevKitC-1 N8R2,
+Arduino core 2.0.x (espressif32 6.x) on PlatformIO.
 
 - Requirements: R-A-*, R-B-3/4, R-C-2/3/5, R-D-2 in [requirements.md](../../docs/requirements.md)
 - Links: receives L1 (glove), sends L2 (phone), uses L3 (IR beacon, dock pads) in [interfaces.md](../../docs/interfaces.md)
 - Decided: D1 ESP32-S3, D5 cascaded PID on its own core, D12 sensors ([architecture.md](../../docs/architecture.md#open-decisions))
+- Review of the previous version and what changed: [AUDIT.md](AUDIT.md)
 
-Rules: nothing may block the balance loop. Motor output cuts on fault (tilt past recovery, lost IMU).
-Tuning constants live in [include/config.h](include/config.h) so they can be frozen at the `final-eval` tag.
+Rules: nothing may block the balance loop. Motor output cuts on fault (tilt past 40°, IMU lost). Firmware never drives
+the charge LED (R-C-6): the XL4015 shows charging itself; firmware infers it from dock contact + VBAT. Tuning constants live in [include/config.h](include/config.h)
+so they can be frozen at the `final-eval` tag.
 
 ## Build
 
 ```sh
 cp include/secrets.h.example include/secrets.h   # set the SoftAP password (and the glove MAC later)
-pio run -t upload -t monitor
+pio run                                          # build
+pio run -t upload -t monitor                     # flash + console, USB cable in the port labelled UART
 g++ -std=c++17 -Isrc test/test_logic.cpp -o /tmp/t && /tmp/t   # host tests for the control maths
 ```
 
@@ -21,43 +25,98 @@ g++ -std=c++17 -Isrc test/test_logic.cpp -o /tmp/t && /tmp/t   # host tests for 
 
 | File | Job |
 |---|---|
-| `include/config.h` | pins, IMU orientation, every gain and limit |
-| `src/logic.h` | hardware-free pieces: PID, complementary filter, seq dedupe, IR steering, motor duty cap (tested) |
-| `src/imu.*` | MPU6050 driver, gyro calibration at boot, pitch/yaw |
-| `src/drive.*` | TB6612FNG PWM and the slot encoders |
-| `src/link.*` | SoftAP, ESP-NOW receive, UDP telemetry |
-| `src/robot.*` | control task on core 1 at 200 Hz: modes, balance, motion, docking |
-| `src/main.cpp` | setup, telemetry sender on core 0 |
+| `include/config.h` | pins, IMU orientation, every gain, limit and timeout |
+| `src/logic.h` | hardware-free pieces (tested): PID, filters, debounce, seq dedupe, step chaining, IR steering, arming, motor duty cap |
+| `src/imu.*` | MPU6050 driver, gyro calibration at boot with a stillness check, pitch/yaw |
+| `src/drive.*` | TB6612FNG PWM and the slot encoders (debounced, direction from the command) |
+| `src/link.*` | SoftAP, ESP-NOW receive with dedupe, UDP telemetry |
+| `src/robot.*` | control task on core 1 at 200 Hz: modes, balance, motion, docking, bench motor tests |
+| `src/console.*` | task on core 0: telemetry every 200 ms, Serial bench console, mode/battery messages |
+| `src/main.cpp` | setup only |
 
 ## Pins
 
 | Function | GPIO | Function | GPIO |
 |---|---|---|---|
-| MPU6050 SDA / SCL | 8 / 9 | Encoder L / R | 10 / 11 |
-| TB6612 PWMA, AIN1, AIN2 (left) | 4, 5, 6 | IR receiver L / C / R | 12 / 13 / 14 |
-| TB6612 PWMB, BIN1, BIN2 (right) | 7, 15, 16 | Dock detect pad (pull-up, low = docked) | 21 |
-| TB6612 STBY | 17 | Charger STAT (input only) | 18 |
-| Battery divider 100k/22k | 1 | | |
+| MPU6050 SDA / SCL (0x68) | 8 / 9 | Encoder L / R (LM393, 20 slots) | 10 / 11 |
+| TB6612 PWMA, AIN1, AIN2 (left) | 4, 5, 6 | IR receiver L / C / R (low = carrier) | 12 / 13 / 14 |
+| TB6612 PWMB, BIN1, BIN2 (right) | 7, 15, 16 | Dock detect (4.7k, pull-up, low = touching) | 21 |
+| TB6612 STBY | 17 | Free (XL4015 has no STAT pin) | 18 |
+| Battery 100k/22k divider, 11 dB | 1 | Kept free | 0, 3, 19/20, 26-32, 43/44, 45, 46 |
 
 ## Behaviour
 
 | Mode (L2 `mode`) | What happens | Leaves when |
 |---|---|---|
-| IDLE / FAULT | motors off | held upright (±3°) for 0.5 s → BALANCING |
-| BALANCING | holds position and heading | glove command → MANUAL; beacon seen 1 s → DOCKING; tilt > 40° → FAULT |
-| MANUAL | drives 0.5 m or turns 90° (gyro heading), then holds | target reached → BALANCING; STOP holds here |
-| DOCKING | steers by the three IR receivers, creeps forward at 8 cm/s, spins to search if the beacon is lost; glove ignored (R-C-2) | detect pad touches → leans 3° onto the pins for 0.3 s → DOCKED; 25 s timeout → BALANCING |
-| DOCKED | motors off, resting on the dock (R-C-5) | glove BACKWARD → stands up and backs off 0.5 m |
+| 0 IDLE | motors off, STBY low | held upright (±3°) for 0.5 s with the IMU working, off the dock and battery ≥ 10.5 V → BALANCING; resting on the dock 1 s → DOCKED |
+| 1 BALANCING | holds position and heading | glove command → MANUAL; beacon seen 6 s → DOCKING; tilt > 40° or IMU lost → FAULT |
+| 2 MANUAL | FORWARD/BACKWARD 0.5 m, LEFT/RIGHT 90° (gyro heading). The same command again while moving adds another step | target reached → BALANCING; STOP holds here; 8 s without reaching it → holds where it is |
+| 3 DOCKING | steers by the three IR receivers, creeps at 8 cm/s, spins toward the side the beacon was last seen after 0.5 s without it. Glove ignored (R-C-2) | contact → leans 3° onto the pins for 0.3 s → DOCKED if contact holds; 25 s timeout → BALANCING |
+| 4 DOCKED | motors off, resting on the dock (R-C-5) | glove BACKWARD only → stands up and backs off 0.5 m |
+| 5 FAULT | motors off | same re-arm as IDLE |
+
+Heartbeats (255) never move the robot. After a docking timeout, or after backing off the dock, docking stays disarmed
+until the next glove command, so the robot does not loop back onto the station by itself.
 
 Control is cascaded: position error → speed setpoint → speed PI → lean setpoint → tilt PD → motor duty, plus a yaw-rate
-loop for turning. Motor duty is capped at 7.5 V worth of the measured pack voltage (6 V motors on 12.6 V).
+loop for turning. Motor duty is capped at 6 V worth of the measured pack voltage (6 V TT motors on a 12.6 V pack).
+Telemetry is UDP broadcast JSON to 192.168.4.255:4210 at 5 Hz on SoftAP `CDTP-Robot`, channel 1 (L2).
 
-## First bring-up (on a stand, wheels off the floor)
+## Bench console
 
-1. Serial monitor: check the AP MAC is printed and the gyro calibrates (keep it still at boot).
-2. Tilt the robot by hand and watch `tilt_deg` in the telemetry (UDP broadcast on port 4210, see L2). Forward lean
-   must read positive. Otherwise fix `IMU_*_AXIS` / `IMU_*_SIGN` in config.h.
-3. Lean it forward past 3° while upright-armed: both wheels must spin forward. Otherwise flip `MOTOR_*_REVERSED`.
-4. Spin each wheel forward by hand while driving forward: encoder metres must rise.
-5. Tune on the floor: start with `ANGLE_KD` = 0, raise `ANGLE_KP` until it oscillates, halve it, add `ANGLE_KD` until
-   the oscillation dies. Then raise `SPEED_KP` until it stops drifting. Set `BALANCE_TRIM_DEG` to the angle it settles at.
+Serial monitor at 115200 baud on the **UART** USB port. Type `help`. Motors stay off unless a motor test is running,
+and every test stops by itself.
+
+Without the battery divider wired (ESP32 + IMU + motors only), set `VBAT_FIXED_V` in `config.h` to the TB6612 VM
+supply; with it at 0 the firmware reads GPIO1, which floats when nothing is connected.
+
+| Command | Does |
+|---|---|
+| `status` | mode, tilt, IMU state, battery V and %, contact, charging, glove packet age, late control loops |
+| `bench` / `exit` | enter / leave bench mode. Refused while balancing. In bench mode control and glove commands stop |
+| `motor l\|r <pct> [ms]` | one motor at pct of the capped duty (max 40 %), default 1000 ms, max 3000 ms. Negative pct = backward |
+| `stop` | stops the motor test |
+| `imu [s]` | raw accel, gyro °/s, accelerometer pitch, filtered pitch and tilt at 10 Hz (default 10 s, max 60 s) |
+| `enc [s]` | encoder ticks and metres per wheel |
+| `ir [s]` | IR edges per receiver in the 100 ms control window (seen at ≥ 20) |
+| `pins [s]` | dock contact, charging (contact + VBAT < 12.55 V), VBAT (fast and slow filter) |
+| `tune` | live tuning values: tilt PID, speed PI, trim, lean limit, deadband, yaw gain |
+| `set <name> <value>` | change one of those at once, even while balancing. Lost on reboot: copy good values into `config.h` |
+
+Any new line ends a running stream. The console also prints every mode change, a low-battery warning below 10.8 V
+every 10 s, and why the robot is not arming when it is held upright.
+
+## Bring-up checklist (on a stand, wheels off the floor)
+
+1. Check that STBY (GPIO17) has a pull-down on the TB6612 board. Without one the motors can twitch during boot. Fit 10 k if not.
+2. Boot it still. The console prints `WHO_AM_I`, the gyro bias and the AP MAC. A "moved during calibration" warning means reboot it still.
+3. `pins`: measure the pack with a meter and set `VBAT_SCALE` = meter / reading. Touch the dock pads: `TOUCH`. Charge: `CHARGING`.
+4. `imu`: lean forward. `accel_pitch` and `pitch` must rise together; otherwise fix `IMU_FWD_*`/`IMU_UP_*`. Pitch rising while the
+   gyro stream on the axle axis is negative means flip `IMU_PITCH_GYRO_SIGN`. Turning left must give a positive yaw; else flip
+   `IMU_YAW_GYRO_SIGN`.
+5. `bench`, then `motor l 20` and `motor r 20`: each wheel must spin forward. Otherwise flip `MOTOR_*_REVERSED`. Raise pct until
+   the wheel just turns and set `MOTOR_DEADBAND` to that duty.
+6. `enc` while running `motor l 20`: left ticks rise. `motor l -20`: they fall. Turn one wheel one revolution by hand: about
+   40 ticks (20 slots, both edges).
+7. Station powered: `ir`. Each receiver should count about 80 per window facing the beacon and 0 facing away.
+8. `exit`. Tune on the floor: `ANGLE_KD` = 0, raise `ANGLE_KP` until it oscillates, halve it, add `ANGLE_KD` until the
+   oscillation dies. Then raise `SPEED_KP` until it stops drifting. Set `BALANCE_TRIM_DEG` to the angle it settles at.
+9. `status` during balancing: `late loops` should stay near 0.
+
+## Decisions
+
+- **MOTOR_V_MAX 6.0 V** (was 7.5). The TT motors are rated 6 V. Raise to 7.0 only if push recovery (C1.4) lacks torque.
+- **Docking starts after 6 s of beacon** (was 1 s), and only from BALANCING. A 1 s trigger would pull the robot onto the
+  station during C1/C2 glove tests. Keep the station off during C1/C2 anyway.
+- **Docking disarms after a timeout or after leaving the dock** until the next glove command, to stop endless retry or re-dock loops.
+- **Arming refused below 10.5 V** (3.5 V/cell); warning below 10.8 V. A robot already balancing keeps balancing: falling over is
+  worse than draining the last few percent. Telemetry gets no new field; `battery_pct` already shows it.
+- **Repeated commands chain**: FORWARD while FORWARD is still running adds 0.5 m, so C1's 1 m is two FORWARD gestures.
+  A command after the robot has settled starts from where it is.
+- **R-A-4 push recovery is tested with the robot already balancing.** Arming stays at ±3° for 0.5 s; it never arms at ±10°.
+- **DOCKED stays until glove BACKWARD.** Powering up on the dock also goes to DOCKED after 1 s of contact.
+- **MANUAL gives up after 8 s** and holds position, so a blocked wheel cannot drive the robot into the obstacle forever.
+- **No IMU at boot is not fatal**: the radio and bench console still start so the wiring can be debugged; balancing never arms.
+- **Serial on the UART port** (`ARDUINO_USB_CDC_ON_BOOT=0`), not native USB.
+- **Telemetry and console on core 0**, `loop()` deletes itself. Telemetry keeps a fixed 200 ms grid.
+- **Encoder direction from the command, with hysteresis**: commands under 5 % keep the previous direction (coasting wheel).
