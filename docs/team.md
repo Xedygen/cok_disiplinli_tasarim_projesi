@@ -13,7 +13,7 @@ final report must state each student's concrete contribution, so keep the contri
 | Biomedical Eng. | IMU/EMG selection and placement, calibration, signal processing, five-command mapping, ergonomics | `firmware/glove/` (sensing) | | |
 | Computer Eng. | Phone app: telemetry, camera tracking, evaluation, reports | `mobile/` | | |
 
-Mechanical design (`hardware/mechanical/`: chassis, box carrier, dock funnel) has no listed owner in the spec.
+Mechanical design (`hardware/mechanical/`: chassis, box carrier, charging station) has no listed owner in the spec.
 Assigned 2026-10-16: drafted with Claude (AI assistant). The team reviews and owns the result.
 
 **Advisor:** _____

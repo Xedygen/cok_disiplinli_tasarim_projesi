@@ -41,7 +41,8 @@ Bottom to top, all centred over the axle:
    face the window in the rear wall.
 4. **Layer 4 box top**: tray for the 95 × 50 × 20 mm aspirin box, velcro strap through the side slots.
 5. **Front bumper**: three docking pads (+, detect, −), three 38 kHz IR receivers with blinder tubes (centre narrow, sides
-   ±35°) and the charge LED.
+   ±35°) and a 5 mm LED hole. The XL4015 charger has no STAT pin, so the hole stays empty (or
+   takes a power LED); the charger's own LEDs and display show charging.
 
 Layers 2 and 3 have hex-pattern walls on the sides and rear, printed as part of the deck. The hexagons point up so the
 walls print without supports.
@@ -59,8 +60,9 @@ FreeCAD `build_robot.py` → `check_robot.py` → `export_stl.py` (print-oriente
 
 | Plate | Parts | Time | PLA |
 |---|---|---|---|
-| cdtp_1_frame_discs_x2_spacers_x2_layer2_layer3 | layer-1 frame, 2 encoder discs, 2 encoder spacers, power deck, logic deck: everything needed to assemble and wire the electronics | 5.5 h | 159 g |
-| cdtp_2_motor_hoods_x2_box_top_front_bumper | both motor hoods, box top, docking bumper | 3.1 h | 107 g |
+| cdtp_1_frame_discs_x2_spacers_x2_layer2_layer3 | robot: layer-1 frame, 2 encoder discs, 2 encoder spacers, power deck, logic deck (everything needed to wire the electronics) | 5.5 h | 159 g |
+| cdtp_2_motor_hoods_x2_box_top_front_bumper | robot: both motor hoods, box top, docking bumper | 3.1 h | 107 g |
+| cdtp_3_station_panels_x6 | station: base, front, both side walls, back, top (Bambu splits it over 2 plates) | 5.2 h | 158 g |
 
 Settings: 0.20 mm layers, 4 walls, 20 % gyroid, 220 °C nozzle, 55 °C textured PEI. Supports are enabled on every plate
 (tree, auto, 40° threshold) and the slicer decides where; clear any support out of the nut slots, screw holes and the
@@ -68,7 +70,44 @@ encoder disc slots before assembly. Keep the encoder discs black (don't paint th
 through.
 
 Print orientation (set in `export_stl.py`): frame tray down, discs flat with the hub up, decks and box top deck down,
-hoods on their wall-side face, bumper upright.
+hoods on their wall-side face, bumper upright; station base, side walls, back and top flat, front panel on its side.
+
+## Charging station
+
+[build_station.py](build_station.py) builds it in the robot's frame (run after `build_robot.py`);
+[check_station.py](check_station.py) tilts the docked robot onto the station and reports the fit. Model:
+[station.FCStd](station.FCStd), robot docked against it: [docked.FCStd](docked.FCStd).
+
+| Station | Exploded | Robot (docked) |
+|---|---|---|
+| ![station](renders/station-iso.png) | ![station exploded](renders/station-exploded-iso.png) | ![docked](renders/docked-iso.png) |
+
+`explode_station.py` builds the exploded document ([station-exploded.FCStd](station-exploded.FCStd)) after
+`build_station.py`.
+
+- **Contacts:** three pogo pins (Ø3 barrel, 16 mm, 2.5 mm travel) at Z = 100 mm, X = −22 (+V), 0 (detect), +22 (GND),
+  matching the bumper pads. Power pins stick out 3.0 mm, detect 2.4 mm, so detect touches last.
+- **How it rests:** the robot drives in upright, the pins touch at Y = 56 (power) and 56.6 (detect), the robot leans its
+  3° (`DOCK_PUSH_DEG`) and its bumper face comes to rest on the tower face at 2.37°. Pins are then compressed 1.8 mm
+  (power) and 1.2 mm (detect) of 2.5, and centred on the pads.
+- **IR beacon:** three 5 mm IR LEDs (0°, ±25°) at Z = 146.5, the robot's receiver height, on the set-back upper face.
+  Each LED pushes in from the front until its rim seats; the dome ends 0.6 mm proud of the face (receivers 11 mm clear
+  when docked, bumper 7.6 mm). Green power LED in the top panel. All drawn in the model (`SR_IRLed_*`, `SR_PowerLed`).
+- **Size:** tower 80 × 46 × 165 mm (X × Y × Z) on a 112 × 46 mm base; about 158 g of PLA, the old tower with funnel
+  arms took about 350 g.
+- **No funnel:** the robot lines up on the IR beacon alone. Lateral tolerance is the pad width: ±7 mm at the pins.
+  The station must not slide when the robot pushes, so screw the base to the floor (4 × Ø4.5 holes) or use
+  double-sided tape.
+- **Panels:** base, front (contact face, pin block, LED block), two side walls, back and top, printed separately with
+  hexagon cut-outs in the walls and base. 10 × 8 mm rails on the inside of the front and back panels take M3
+  self-tapping screws (2.7 mm pilots): 5 through each side wall, 4 down through the top, 4 up through the base
+  (counterbored). 18 × M3 × 10 self-tapping in total.
+- **Inside:** the 50 × 70 perfboard stands upright on four standoffs on the back panel, so the board comes out with it.
+  DC jack (`SR_DCJack`, 5.5/2.1 panel mount, Ø8 hole) in the right side wall at Y 86, Z 90, above the board and
+  behind the pin block.
+- Pogo pin size is a placeholder until bought: change `POGO_*` in `build_station.py` and rebuild.
+- The robot's IR/LED wires now run under the IR head and down a groove in the bumper face, so nothing sticks out where
+  the bumper rests on the tower.
 
 ## Hardware
 

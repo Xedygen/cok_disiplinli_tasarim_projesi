@@ -26,6 +26,10 @@ JOBS = [
       ("layer3-logic-deck", 1)]),
     ("cdtp_2_motor_hoods_x2_box_top_front_bumper", "cdtp_decks",
      [("motor-hood-right", 1), ("motor-hood-left", 1), ("layer4-box-top", 1), ("front-bumper", 1)]),
+    # charging station (build_station.py): six flat panels on one plate
+    ("cdtp_3_station_panels_x6", "cdtp_decks",
+     [("station-base", 1), ("station-front", 1), ("station-side-right", 1), ("station-side-left", 1),
+      ("station-back", 1), ("station-top", 1)]),
 ]
 
 

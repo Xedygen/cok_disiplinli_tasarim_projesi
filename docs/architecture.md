@@ -9,7 +9,7 @@ Status: **draft**. Hardware and framework choices are still open (see [Open deci
   ┌──────────┐   (5 commands)          ┌──────────────┐  ◄──────────────────  ┌──────────────────┐
   │  Glove   │ ──────────────────────► │    Robot     │                       │ Charging station │
   │ Module B │                         │ Module A + E │ ═══ contacts/coil ══► │    Module C      │
-  └──────────┘                         └──────┬───────┘   (energy, CHG/STAT)  └──────────────────┘
+  └──────────┘                         └──────┬───────┘   (energy, detect)     └──────────────────┘
        ▲                                      │ telemetry 1 Hz
        │ hand/arm motion                      │ (charging, tilt, battery)
   ┌────┴─────┐                         ┌──────▼───────┐   camera (motion,
@@ -49,9 +49,10 @@ calibration mode per user; calibration values are frozen for the final (R-B-5).
 
 - IR transmitter that the robot can detect and home on. A modulated beacon (e.g. 38 kHz carrier) avoids interference
   from room light. Two beacons, or one beacon with a narrow and a wide zone, give left/right alignment.
-- Mechanical funnel/guide plus contact pads or a coil. A funnel lets the docking controller be sloppy.
-- Charger IC sits on the robot or station. Its CHG/STAT pin drives the indicator LED **directly in hardware**
-  (R-C-6). Firmware may read it but must not drive the LED.
+- Contact face with pogo pins, no floor funnel (removed 2026-12-20 to save filament): the robot aligns on the IR
+  beacon, and the 14 mm pads give ±7 mm of sideways tolerance.
+- Charger is an XL4015 CC/CV buck module on the robot. It has no STAT pin: its own LEDs and ammeter show charging
+  **directly in hardware** (R-C-6). Firmware treats docked + battery below 12.55 V as charging and drives no LED.
 
 ### Phone app (`mobile/`)
 
@@ -78,9 +79,9 @@ Record each decision here with date and reason when it is made. Any choice that 
 | D4 | Glove sensing | **Decided 2026-10-16: IMU only, MPU6050.** Glove battery: 1S or 2S LiPo (TBD). | Tilt gestures. No EMG, so no isolation work for R-SAF-4. |
 | D5 | Balance controller | **Decided 2026-10-16: cascaded PID (tilt + velocity) in its own FreeRTOS task pinned to core 1 at a fixed rate. Radio, telemetry and docking logic run on core 0.** | Keeps the control loop free of Wi-Fi/ESP-NOW jitter. Move to LQR only if PID cannot meet C1. |
 | D6 | Battery | **Decided 2026-10-16: JSumo 3S 11.1 V 850 mAh 25C LiPo** (66 × 24.5 × 19.8 mm, 71 g, XT60). Replaces the earlier "3S Li-ion + BMS". | Under 24 V (R-PLT-4). The pack has no protection, so a separate 3S BMS with balancing is required (R-SAF-2, gate). Charger IC must be a 3S Li-ion/LiPo type. |
-| D7 | Energy transfer | **Decided 2026-10-16: pogo (spring-loaded) pins on the station, flat copper pads on the robot.** | A V-shaped dock funnel aligns the robot. Springs keep contact through small misalignment. +V and GND, plus a shorter detect pin so the station switches power on only when the robot is seated. |
+| D7 | Energy transfer | **Decided 2026-10-16: pogo (spring-loaded) pins on the station, flat copper pads on the robot.** | The IR beacon aligns the robot (the floor funnel was dropped 2026-12-20). Springs keep contact through small misalignment. +V and GND, plus a shorter detect pin so the station switches power on only when the robot is seated. |
 | D8 | Charger IC location | **Decided 2026-10-16: on the robot.** | Station supplies plain DC. The robot drives its own CHG LED and reports `charging` in telemetry. |
 | D9 | Mobile framework | **Decided 2026-10-02: Flutter, Android target.** | Toolchain already set up; camera, BLE and OpenCV (`opencv_dart`) all have Flutter packages. iOS can be added later with `flutter create --platforms ios .` on a Mac. |
 | D10 | Tamper-evidence method | **Decided 2026-10-02: SHA-256 hash chain + record hash written on the jury form.** | See [mobile/README.md](../mobile/README.md#tamper-evidence). |
 | D11 | Drive train | **Decided 2026-10-16: 2 × TT gear motor 6 V 250 RPM 1:48 with 65 mm wheels (Robotistan 12701), TB6612FNG driver. Robot IMU: MPU6050.** | Dimensions in [hardware/mechanical/parts.md](../hardware/mechanical/parts.md). Pack is 12.6 V full and the motors are rated 6 V, so cap PWM duty at about 50 % in firmware. Plastic gears have backlash and the motors have no encoders, both of which make balancing harder (see sensors). |
-| D12 | Robot sensors | **Decided 2026-10-16: 3 × 38 kHz IR receivers (VS1838B/TSOP38238) on the front bumper for station finding; 2 × LM393 slot sensors reading printed 20-slot discs on the motors' inner shafts for distance and speed; MPU6050 for tilt.** No ultrasonic. | Ultrasonic needs a flat wall in range in the direction of travel and a second sensor for reversing. The encoders cost less and work anywhere. Single-channel encoders give no direction, so firmware takes the sign from the motor command. Docking is confirmed by the contact detect pad plus charger STAT, so no distance sensor is needed for the final approach. |
+| D12 | Robot sensors | **Decided 2026-10-16: 3 × 38 kHz IR receivers (VS1838B/TSOP38238) on the front bumper for station finding; 2 × LM393 slot sensors reading printed 20-slot discs on the motors' inner shafts for distance and speed; MPU6050 for tilt.** No ultrasonic. | Ultrasonic needs a flat wall in range in the direction of travel and a second sensor for reversing. The encoders cost less and work anywhere. Single-channel encoders give no direction, so firmware takes the sign from the motor command. Docking is confirmed by the contact detect pad (the XL4015 charger has no STAT pin), so no distance sensor is needed for the final approach. |

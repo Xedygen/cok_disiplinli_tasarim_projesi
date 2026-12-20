@@ -37,7 +37,7 @@ Version: 0.2 · Transport: Wi-Fi, robot SoftAP `CDTP-Robot` on channel 1, JSON o
 |--------------|---------|---------|
 | `t_ms`       | uint32  | robot uptime in ms (lets the app detect gaps and reorder) |
 | `tilt_deg`   | float   | current body pitch; 0 = upright, positive = leaning forward |
-| `charging`   | bool    | charger CHG/STAT pin as read by the MCU (the LED itself is driven in hardware, R-C-6) |
+| `charging`   | bool    | dock contact closed and battery below 12.55 V (the XL4015 has no STAT pin; its own LEDs and ammeter show charging in hardware, R-C-6) |
 | `battery_pct`| uint8   | 0-100 estimate from pack voltage |
 | `mode`       | uint8   | `0` IDLE, `1` BALANCING, `2` MANUAL, `3` DOCKING, `4` DOCKED, `5` FAULT |
 | `last_cmd`   | uint8   | last glove command executed (L1 `cmd`), for the report |
@@ -65,8 +65,11 @@ Version: 0.1 (draft)
 
 - Robot contact pads (front bumper face): three 14 × 20 mm pads, centres at X = -22 (+V), 0 (detect), +22 (GND) mm, Z = 90-110 mm above the floor. Station pins must match: three pogo pins at Z ≈ 100 mm, 22 mm apart, the detect pin shorter.
 - IR receiver domes sit at about Z = 146.5 mm. Put the station beacon at that height.
-- Funnel shape: TBD, owned by `hardware/mechanical/`.
-- "Correctly docked" = contacts closed and charger CHG/STAT active.
+- Station (hardware/mechanical/build_station.py): pogo pins at Z = 100 mm, X = −22 (+V), 0 (detect), +22 (GND); power
+  pins protrude 3.0 mm and detect 2.4 mm from the tower face at Y = 59 (robot axle at Y = 0). The robot's bumper rests on
+  that face at about 2.4° lean with the pins compressed 1.2-1.8 mm. IR beacon LEDs at Z = 146.5 mm.
+- No funnel: the robot aligns on the IR beacon; the pads allow ±7 mm sideways. The station base is screwed or taped down.
+- "Correctly docked" = contacts closed (detect pad on GPIO21). `charging` adds battery below 12.55 V.
 
 **Energy connection**
 
@@ -79,32 +82,40 @@ Version: 0.1 (draft)
 
 ## L4: Report file (app output)
 
-Version: 0.1 (draft). Written by `mobile/`, read by the jury.
+Version: 0.2. Written by `mobile/` (`lib/main.dart`, `lib/evaluation.dart`), one JSON file per run, read by the jury.
 
 | Field          | Meaning |
 |----------------|---------|
-| `report_id`    | unique id |
-| `task`         | Static Balance / Robot Guidance / Charging / Integrated Task |
-| `start_ts`, `end_ts` | wall-clock timestamps; start is the "Start Test" press (R-D-4) |
-| `duration_s`   | measured |
-| `distance_m`   | camera-measured path length |
-| `direction`    | detected direction sequence |
-| `final_position` | relative to start and to the station |
-| `charging_detected_s` | for Charging/Integrated: seconds from dock to `charging = true` |
-| `link_gaps`    | list of telemetry gaps over 2 s |
-| `telemetry`    | full timestamped telemetry log |
-| `video`        | file name and SHA-256 |
-| `result`       | PASS / FAIL with the reason per criterion |
-| `prev_hash`, `hash` | tamper-evidence chain (D10) |
+| `report_id`    | `<task>_<start timestamp>` |
+| `task`         | `staticBalance` / `robotGuidance` / `charging` / `integrated` |
+| `source`       | `robot` (UDP) |
+| `expected_direction` | Robot Guidance only: what the jury asked for |
+| `start_ts`, `end_ts` | wall-clock ISO 8601; start is the "Start Test" press (R-D-4) |
+| `end_reason`   | `manual` or the auto-stop reason (R-D-7) |
+| `measurement.duration_s` | run length |
+| `measurement.fall_s` | seconds until FAULT or \|tilt\| ≥ 45°, `null` if never |
+| `measurement.max_abs_tilt_deg`, `fault_seen` | balance |
+| `measurement.distance_m`, `heading_change_deg`, `direction` | camera: net displacement, turn (left +), detected direction |
+| `measurement.final_position` | `{forward_m, right_m}` relative to the start pose, `at_station` (R-D-6) |
+| `measurement.charging_detected_s` | seconds from first DOCKED packet to `charging = true` |
+| `measurement.docked_tilt_deg`, `battery_drop_pct` | tilt at charging start; battery at docking minus battery at the end |
+| `measurement.box_on_board` | Integrated Task load condition |
+| `measurement.link_gaps` | `[{at_s, gap_s}]`, every telemetry gap over 2 s |
+| `checks`       | `[{name, passed, detail}]`, one per criterion |
+| `result`       | `PASS` / `FAIL` |
+| `telemetry`    | full L2 log with phone receive time |
+| `video`        | `{file, sha256}` |
+| `seq`, `prev_hash`, `hash` | tamper-evidence chain (D10) |
 
-## L5: Camera markers (robot/box → phone)
+## L5: Camera markers (robot/box/station → phone)
 
-Version: 0.1 · Printable files in [markers/](markers/)
+Version: 0.2 · Printable files in [markers/](markers/)
 
 | Marker | Dictionary | Id | Black square side | Placement |
 |--------|------------|----|-------------------|-----------|
 | Robot  | ArUco 4x4_50 | 0 | **10 cm** | flat on top of the robot, facing up; marker "up" edge points to the robot's front |
 | Box    | ArUco 4x4_50 | 1 | 10 cm | on the medication box lid, facing up |
+| Station | ArUco 4x4_50 | 2 | 10 cm | flat on top of the charging station, facing up, fully in the camera view (R-D-6) |
 
 Rules:
 
@@ -112,3 +123,6 @@ Rules:
 - Keep the white border around each marker; detection needs it.
 - The robot must stand still for the first second after Start Test: the app calibrates from those frames.
 - The phone must see the whole motion area from a fixed position (R-D-1).
+- The station marker must be visible while the robot is docked. The app counts the robot as at the station when the
+  marker centres are within 3 station-marker sides of each other in the image (about 30 cm), so the different heights of
+  the two markers do not matter.

@@ -23,6 +23,14 @@ PARTS = {
     "P_Layer4_BoxTop": ("layer4-box-top", []),
     "P_FrontBumper": ("front-bumper", []),                                 # upright, tree supports
 }
+STATION_PARTS = {
+    "S_Base": ("station-base", []),                                        # as modelled, counterbores down
+    "S_Front": ("station-front", [(V(0, 1, 0), 90)]),                      # on its side: a plain extrusion
+    "S_SideWall_R": ("station-side-right", [(V(0, 1, 0), 90)]),            # flat
+    "S_SideWall_L": ("station-side-left", [(V(0, 1, 0), 90)]),
+    "S_Back": ("station-back", [(V(1, 0, 0), -90)]),                       # outer face down, standoffs up
+    "S_Top": ("station-top", []),                                          # flat
+}
 
 
 def oriented(shape, rotations):
@@ -34,10 +42,10 @@ def oriented(shape, rotations):
     return s
 
 
-def export(doc_name="CDTP_Robot"):
+def export(doc_name="CDTP_Robot", parts=None):
     doc = App.getDocument(doc_name)
     os.makedirs(OUT, exist_ok=True)
-    for obj, (name, rot) in PARTS.items():
+    for obj, (name, rot) in (parts or PARTS).items():
         s = oriented(doc.getObject(obj).Shape, rot)
         Mesh.Mesh(s.tessellate(0.05)).write(os.path.join(OUT, name + ".stl"))
         bb = s.BoundBox
@@ -45,3 +53,5 @@ def export(doc_name="CDTP_Robot"):
 
 
 export()
+if "CDTP_Station" in App.listDocuments():
+    export("CDTP_Station", STATION_PARTS)
