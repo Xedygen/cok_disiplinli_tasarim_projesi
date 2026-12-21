@@ -92,6 +92,7 @@ constexpr int DOCK_DEBOUNCE_LOOPS = 3;                        // detect pad must
 constexpr float DOCK_IDLE_CONTACT_S = 1.0f;                   // powered up resting on the dock -> DOCKED
 
 // ---- links ----
+constexpr int8_t WIFI_TX_QDBM = 44;   // 11 dBm (0.25 dBm units); default 19.5 dBm spikes can brown out a weak 5 V BEC
 constexpr uint8_t WIFI_CHANNEL = 1;                           // ESP-NOW and SoftAP share it (D3)
 constexpr uint16_t TELEMETRY_PORT = 4210;                     // UDP broadcast to 192.168.4.255 (L2)
 constexpr uint32_t TELEMETRY_MS = 200;

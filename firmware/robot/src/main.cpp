@@ -1,6 +1,8 @@
 // ÇDTP balancing robot. Control runs on core 1 (robot.cpp); telemetry and the Serial console on core 0 (console.cpp).
 #include <Arduino.h>
+#include <Preferences.h>
 #include <Wire.h>
+#include <esp_system.h>
 
 #include "config.h"
 #include "console.h"
@@ -15,6 +17,18 @@ int missing = 0;   // self-check problems found at boot
 void problem(const char *what) {
     Serial.printf("check: MISSING %s\n", what);
     missing++;
+}
+
+// Brownout resets are counted in flash: a robot that resets on battery shows the count at the next USB boot.
+void report_reset() {
+    esp_reset_reason_t r = esp_reset_reason();
+    Preferences p;
+    p.begin("boot", false);
+    uint32_t brownouts = p.getUInt("brownout", 0) + (r == ESP_RST_BROWNOUT);
+    if (r == ESP_RST_BROWNOUT) p.putUInt("brownout", brownouts);
+    p.end();
+    Serial.printf("robot: reset reason %d%s, brownout resets so far %lu\n", (int)r,
+                  r == ESP_RST_BROWNOUT ? " (BROWNOUT: supply sagged)" : "", (unsigned long)brownouts);
 }
 
 // A digital input that follows both internal pulls has nothing driving it: the sensor is not connected.
@@ -90,6 +104,7 @@ void setup() {
     Serial.begin(115200);
     delay(200);
     Serial.println("robot: boot self-check");
+    report_reset();
     check_inputs();
     if (!drive_begin()) problem("motor PWM setup, motors stay off");   // motors off before anything slow
     Serial.println("check: motor driver has no feedback; verify with `bench`, `motor l 20 500`, `enc`");
