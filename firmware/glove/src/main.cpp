@@ -1,5 +1,6 @@
 // Glove: MPU6050 tilt -> five commands -> ESP-NOW L1 {seq, cmd} to the robot (docs/interfaces.md).
 #include <Adafruit_MPU6050.h>
+#include <Preferences.h>
 #include <Adafruit_Sensor.h>
 #include <WiFi.h>
 #include <Wire.h>
@@ -23,6 +24,7 @@ static const uint32_t LOOP_MS = 50;
 static const uint32_t HEARTBEAT_MS = 500;
 static const int RESENDS = 3;                // L1: same seq up to 3 times
 static const uint32_t PRINT_MS = 200;
+static const int8_t WIFI_TX_QDBM = 34;     // 8.5 dBm (0.25 dBm units): robot is close, smaller spikes on the battery
 
 Adafruit_MPU6050 mpu;
 float baseRoll = 0, basePitch = 0;
@@ -55,11 +57,24 @@ void send(uint8_t s, uint8_t c) {
     last_tx = millis();
 }
 
+// Brownout resets are counted in flash, so a reset loop on battery shows up at the next USB boot.
+void report_reset() {
+    esp_reset_reason_t r = esp_reset_reason();
+    Preferences p;
+    p.begin("boot", false);
+    uint32_t brownouts = p.getUInt("brownout", 0) + (r == ESP_RST_BROWNOUT);
+    if (r == ESP_RST_BROWNOUT) p.putUInt("brownout", brownouts);
+    p.end();
+    Serial.printf("glove: reset reason %d%s, brownout resets so far %lu\n", (int)r,
+                  r == ESP_RST_BROWNOUT ? " (BROWNOUT: supply sagged)" : "", (unsigned long)brownouts);
+}
+
 bool radio_begin() {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.begin(AP_SSID, AP_PASSWORD, WIFI_CHANNEL);   // join the robot SoftAP; keeps us on its channel
     esp_wifi_set_ps(WIFI_PS_NONE);
+    WiFi.setTxPower(static_cast<wifi_power_t>(WIFI_TX_QDBM));
     if (esp_now_init() != ESP_OK) return false;
     esp_now_register_send_cb(on_sent);
     esp_now_peer_info_t peer = {};
@@ -71,6 +86,7 @@ bool radio_begin() {
 
 void setup() {
     Serial.begin(115200);
+    report_reset();
     Wire.begin(21, 22);
     if (!mpu.begin()) {
         Serial.println("MPU6050 bulunamadi!");
