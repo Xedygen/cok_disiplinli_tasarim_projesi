@@ -22,6 +22,7 @@ WiFiUDP udp;
 SeqFilter seq_filter;
 volatile uint32_t glove_seen_ms = 0;
 volatile bool glove_seen = false;
+volatile uint8_t glove_rx_cmd = CMD_STOP;   // last command received, applied or not (L2 glove_cmd)
 const IPAddress BROADCAST(192, 168, 4, 255);
 
 bool from_glove(const uint8_t *mac) {
@@ -36,7 +37,9 @@ void on_recv(const uint8_t *mac, const uint8_t *data, int len) {
     glove_seen_ms = now;
     glove_seen = true;
     uint8_t seq = data[0], cmd = data[1];
-    if (cmd == CMD_HEARTBEAT || cmd > CMD_RIGHT || !seq_filter.accept(seq, now, SEQ_FORGET_MS)) return;
+    if (cmd == CMD_HEARTBEAT || cmd > CMD_RIGHT) return;
+    glove_rx_cmd = cmd;
+    if (!seq_filter.accept(seq, now, SEQ_FORGET_MS)) return;
     xQueueSend(glove_cmds, &cmd, 0);
 }
 }  // namespace
@@ -56,11 +59,13 @@ bool link_begin() {
 }
 
 void link_send(const Telemetry &t) {
-    char buf[160];
+    char buf[192];
+    uint8_t glove = link_glove_age_ms() > GLOVE_LOST_MS ? CMD_HEARTBEAT : glove_rx_cmd;   // 255 = no glove
     int n = snprintf(buf, sizeof buf,
-                     "{\"t_ms\":%lu,\"tilt_deg\":%.2f,\"charging\":%s,\"battery_pct\":%u,\"mode\":%u,\"last_cmd\":%u}",
+                     "{\"t_ms\":%lu,\"tilt_deg\":%.2f,\"charging\":%s,\"battery_pct\":%u,\"mode\":%u,\"last_cmd\":%u,"
+                     "\"glove_cmd\":%u}",
                      (unsigned long)t.t_ms, t.tilt_deg, t.charging ? "true" : "false", t.battery_pct, t.mode,
-                     t.last_cmd);
+                     t.last_cmd, glove);
     if (n <= 0 || n >= (int)sizeof buf) return;
     udp.beginPacket(BROADCAST, TELEMETRY_PORT);
     udp.write((const uint8_t *)buf, n);

@@ -73,6 +73,7 @@ constexpr float STEP_M = 0.5f;
 constexpr float TURN_DEG = 90.0f;
 constexpr float MOVE_TIMEOUT_S = 8.0f;                        // MANUAL gives up and holds where it is
 constexpr float SETTLE_M = 0.03f, SETTLE_DEG = 5.0f, SETTLE_MPS = 0.05f;   // target reached
+constexpr uint32_t GLOVE_LOST_MS = 2000;                      // no glove packet this long = glove offline
 constexpr uint32_t SEQ_FORGET_MS = 1000;                      // same seq after this long = new command
 
 // ---- docking (L3) ----

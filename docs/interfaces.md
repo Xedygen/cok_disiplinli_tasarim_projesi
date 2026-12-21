@@ -41,6 +41,7 @@ Version: 0.2 · Transport: Wi-Fi, robot SoftAP `CDTP-Robot` on channel 1, JSON o
 | `battery_pct`| uint8   | 0-100 estimate from pack voltage |
 | `mode`       | uint8   | `0` IDLE, `1` BALANCING, `2` MANUAL, `3` DOCKING, `4` DOCKED, `5` FAULT |
 | `last_cmd`   | uint8   | last glove command executed (L1 `cmd`), for the report |
+| `glove_cmd`  | uint8   | last glove command received, executed or not (e.g. while IDLE); `255` = no glove packet for 2 s |
 
 Rules:
 
