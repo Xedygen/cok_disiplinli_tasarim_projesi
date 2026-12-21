@@ -12,6 +12,10 @@ class Telemetry {
   final RobotMode mode;
   final int lastCmd;
 
+  /// Last glove command the robot received, applied or not; 255 = no glove
+  /// for 2 s. Null when the robot firmware does not send it.
+  final int? gloveCmd;
+
   /// Phone wall-clock time when the packet arrived. Not sent by the robot.
   final DateTime receivedAt;
 
@@ -22,6 +26,7 @@ class Telemetry {
     required this.batteryPct,
     required this.mode,
     required this.lastCmd,
+    this.gloveCmd,
     required this.receivedAt,
   });
 
@@ -45,6 +50,7 @@ class Telemetry {
       batteryPct: field<int>('battery_pct').clamp(0, 100),
       mode: RobotMode.values[modeIdx],
       lastCmd: field<int>('last_cmd'),
+      gloveCmd: j.containsKey('glove_cmd') ? field<int>('glove_cmd') : null,
       receivedAt: receivedAt,
     );
   }
@@ -56,9 +62,22 @@ class Telemetry {
     'battery_pct': batteryPct,
     'mode': mode.index,
     'last_cmd': lastCmd,
+    if (gloveCmd != null) 'glove_cmd': gloveCmd,
     'rx': receivedAt.toIso8601String(),
   };
 }
+
+/// L1 command names; 255 means no glove packet for 2 s.
+String gloveCmdName(int? c) => switch (c) {
+  null => '-',
+  0 => 'STOP',
+  1 => 'FORWARD',
+  2 => 'BACK',
+  3 => 'LEFT',
+  4 => 'RIGHT',
+  255 => 'offline',
+  _ => '?',
+};
 
 /// Parses one UDP datagram (one JSON object, L2). Returns null for anything
 /// that is not valid telemetry; the caller counts those.

@@ -499,6 +499,7 @@ class _TelemetryGrid extends StatelessWidget {
       'Battery': t == null ? '-' : '${t!.batteryPct}%',
       'Tilt': t == null ? '-' : '${t!.tiltDeg.toStringAsFixed(1)}°',
       'Mode': t?.mode.name ?? '-',
+      'Glove': gloveCmdName(t?.gloveCmd),
       'Time': elapsed == null ? '--:--' : fmt(elapsed!),
       'Motion': motion,
     };

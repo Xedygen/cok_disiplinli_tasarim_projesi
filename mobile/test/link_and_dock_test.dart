@@ -45,7 +45,7 @@ void main() {
     test('parses the exact firmware packet', () {
       // Byte-for-byte what link_send() in firmware/robot/src/link.cpp prints.
       const raw =
-          '{"t_ms":1234,"tilt_deg":-0.40,"charging":false,"battery_pct":87,"mode":1,"last_cmd":0}';
+          '{"t_ms":1234,"tilt_deg":-0.40,"charging":false,"battery_pct":87,"mode":1,"last_cmd":0,"glove_cmd":3}';
       final t = parseDatagram(utf8.encode(raw), t0)!;
       expect(t.robotMs, 1234);
       expect(t.tiltDeg, closeTo(-0.4, 1e-9));
@@ -53,6 +53,8 @@ void main() {
       expect(t.batteryPct, 87);
       expect(t.mode, RobotMode.balancing);
       expect(t.lastCmd, 0);
+      expect(t.gloveCmd, 3);
+      expect(gloveCmdName(t.gloveCmd), 'LEFT');
       expect(t.receivedAt, t0);
     });
 
