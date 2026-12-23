@@ -235,6 +235,7 @@ class _MonitorPageState extends State<MonitorPage> {
       setState(() {
         _verdict = v;
         _hash = hash;
+        _saved++;
       });
     } on FileSystemException catch (e) {
       // Not saving the report is a lost result: say so loudly.
@@ -246,136 +247,195 @@ class _MonitorPageState extends State<MonitorPage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  int _tab = 0;
+  int _saved = 0; // bumps the Reports tab so it reloads after a new report
+
+  String _fmt(Duration d) =>
+      '${d.inMinutes.toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+
+  Widget _connectHint() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      FilledButton(onPressed: _connect, child: const Text('Connect')),
+      const Padding(
+        padding: EdgeInsets.only(top: 4, bottom: 8),
+        child: Text(
+          'Join the $robotSsid Wi-Fi first. It has no internet; '
+          'keep the phone on it when Android asks.',
+        ),
+      ),
+    ],
+  );
+
+  Widget _testTab(BuildContext context) {
     final running = _runStart != null;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('CDTP Monitor'),
-        actions: [
-          IconButton(
-            tooltip: 'Reports',
-            icon: const Icon(Icons.list_alt),
-            onPressed: () async {
-              final store = await _store;
-              if (!context.mounted) return;
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => ReportsPage(store: store)),
-              );
-            },
+    final t = _last;
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!_connected) _connectHint(),
+          Expanded(
+            child: _verdict != null && !running
+                ? _VerdictCard(verdict: _verdict!, hash: _hash!)
+                : _CameraView(
+                    cam: _cam,
+                    error: _camError,
+                    markerVisible: _markerVisible,
+                    stationVisible: _stationVisible,
+                  ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 64,
+            child: _Cells(
+              columns: 4,
+              cells: {
+                'Link': !_connected ? 'off' : (_linkOk ? 'ok' : 'LOST'),
+                'Time': running
+                    ? _fmt(DateTime.now().difference(_runStart!))
+                    : '--:--',
+                'Motion': _motionText,
+                'Battery': t == null ? '-' : '${t.batteryPct}%',
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<TestTask>(
+                  initialValue: _task,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Task'),
+                  items: [
+                    for (final t in TestTask.values)
+                      DropdownMenuItem(value: t, child: Text(taskLabels[t]!)),
+                  ],
+                  onChanged: running ? null : (t) => setState(() => _task = t!),
+                ),
+              ),
+              if (_task == TestTask.robotGuidance) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<Direction>(
+                    initialValue: _expected,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Direction'),
+                    items: [
+                      for (final d in Direction.values)
+                        DropdownMenuItem(value: d, child: Text(d.name)),
+                    ],
+                    onChanged: running
+                        ? null
+                        : (d) => setState(() => _expected = d!),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                _error!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: !_connected || _cam == null
+                ? null
+                : (running ? _endTest : _startTest),
+            child: Text(running ? 'End Test' : 'Start Test'),
           ),
         ],
       ),
-      // One screen, no scrolling: the camera (or the verdict after a run) takes the space the controls leave.
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!_connected) ...[
-                FilledButton(onPressed: _connect, child: const Text('Connect')),
-                const Padding(
-                  padding: EdgeInsets.only(top: 4),
-                  child: Text(
-                    'Join the $robotSsid Wi-Fi first. It has no internet; '
-                    'keep the phone on it when Android asks.',
-                  ),
+    );
+  }
+
+  Widget _robotTab() {
+    final t = _last;
+    String v(String Function(Telemetry t) f) => t == null ? '-' : f(t);
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!_connected)
+            _connectHint()
+          else
+            _LinkBanner(
+              ok: _linkOk,
+              source: 'Robot UDP :$telemetryPort',
+              link: _link,
+              robot: _robot,
+              onDisconnect: _runStart != null ? null : _disconnect,
+            ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _Cells(
+              columns: 2,
+              cells: {
+                'Mode': v((t) => t.mode.name),
+                'Charging': v((t) => t.charging ? 'Yes' : 'No'),
+                'Battery': v((t) => '${t.batteryPct}%'),
+                'Tilt': v((t) => '${t.tiltDeg.toStringAsFixed(1)}°'),
+                'Glove': gloveCmdName(t?.gloveCmd),
+                'Last command': v((t) => gloveCmdName(t.lastCmd)),
+                'Robot uptime': v(
+                  (t) => _fmt(Duration(milliseconds: t.robotMs)),
                 ),
-              ] else
-                _LinkBanner(
-                  ok: _linkOk,
-                  source: 'Robot UDP :$telemetryPort',
-                  link: _link,
-                  robot: _robot,
-                  onDisconnect: running ? null : _disconnect,
+                'Last packet': v(
+                  (t) =>
+                      '${DateTime.now().difference(t.receivedAt).inMilliseconds} ms ago',
                 ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: _verdict != null && !running
-                    ? SingleChildScrollView(
-                        child: _VerdictCard(verdict: _verdict!, hash: _hash!),
-                      )
-                    : _CameraView(
-                        cam: _cam,
-                        error: _camError,
-                        markerVisible: _markerVisible,
-                        stationVisible: _stationVisible,
-                      ),
-              ),
-              const SizedBox(height: 8),
-              _TelemetryGrid(
-                t: _last,
-                elapsed: running ? DateTime.now().difference(_runStart!) : null,
-                motion: _motionText,
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<TestTask>(
-                      initialValue: _task,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Task'),
-                      items: [
-                        for (final t in TestTask.values)
-                          DropdownMenuItem(
-                            value: t,
-                            child: Text(taskLabels[t]!),
-                          ),
-                      ],
-                      onChanged: running
-                          ? null
-                          : (t) => setState(() => _task = t!),
-                    ),
-                  ),
-                  if (_task == TestTask.robotGuidance) ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<Direction>(
-                        initialValue: _expected,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Direction',
-                        ),
-                        items: [
-                          for (final d in Direction.values)
-                            DropdownMenuItem(value: d, child: Text(d.name)),
-                        ],
-                        onChanged: running
-                            ? null
-                            : (d) => setState(() => _expected = d!),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    _error!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 8),
-              FilledButton(
-                onPressed: !_connected || _cam == null
-                    ? null
-                    : (running ? _endTest : _startTest),
-                child: Text(running ? 'End Test' : 'Start Test'),
-              ),
-            ],
+              },
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    // Three tabs, none of them scrolls (Reports is a list, so it does).
+    // IndexedStack keeps the camera and a running test alive across tabs.
+    body: SafeArea(
+      child: IndexedStack(
+        index: _tab,
+        children: [
+          _testTab(context),
+          _robotTab(),
+          FutureBuilder<ReportStore>(
+            future: _store,
+            builder: (context, snap) => snap.hasData
+                ? ReportsPage(key: ValueKey(_saved), store: snap.data!)
+                : const Center(child: CircularProgressIndicator()),
+          ),
+        ],
+      ),
+    ),
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: _tab,
+      onDestinationSelected: (i) => setState(() => _tab = i),
+      destinations: [
+        const NavigationDestination(icon: Icon(Icons.videocam), label: 'Test'),
+        NavigationDestination(
+          icon: Icon(_linkOk ? Icons.smart_toy : Icons.link_off),
+          label: 'Robot',
+        ),
+        const NavigationDestination(
+          icon: Icon(Icons.list_alt),
+          label: 'Reports',
+        ),
+      ],
+    ),
+  );
 }
 
 class _CameraView extends StatelessWidget {
@@ -482,42 +542,42 @@ class _LinkBanner extends StatelessWidget {
   }
 }
 
-class _TelemetryGrid extends StatelessWidget {
-  final Telemetry? t;
-  final Duration? elapsed;
-  final String motion;
-  const _TelemetryGrid({
-    required this.t,
-    required this.elapsed,
-    required this.motion,
-  });
+/// Fills its box with equal cards, [columns] per row: no scrolling, no fixed aspect.
+class _Cells extends StatelessWidget {
+  final Map<String, String> cells;
+  final int columns;
+  const _Cells({required this.cells, required this.columns});
 
   @override
   Widget build(BuildContext context) {
-    String fmt(Duration d) =>
-        '${d.inMinutes.toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
-    final cells = {
-      'Charging': t == null ? '-' : (t!.charging ? 'Yes' : 'No'),
-      'Battery': t == null ? '-' : '${t!.batteryPct}%',
-      'Tilt': t == null ? '-' : '${t!.tiltDeg.toStringAsFixed(1)}°',
-      'Mode': t?.mode.name ?? '-',
-      'Glove': gloveCmdName(t?.gloveCmd),
-      'Time': elapsed == null ? '--:--' : fmt(elapsed!),
-      'Motion': motion,
-    };
-    return GridView.count(
-      crossAxisCount: 3,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      childAspectRatio: 2.2,
+    final tt = Theme.of(context).textTheme;
+    final e = cells.entries.toList();
+    return Column(
       children: [
-        for (final e in cells.entries)
-          Card(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+        for (var i = 0; i < e.length; i += columns)
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(e.key, style: Theme.of(context).textTheme.labelMedium),
-                Text(e.value, style: Theme.of(context).textTheme.titleLarge),
+                for (var j = i; j < i + columns; j++)
+                  Expanded(
+                    child: j >= e.length
+                        ? const SizedBox()
+                        : Card(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: Column(
+                                  children: [
+                                    Text(e[j].key, style: tt.labelMedium),
+                                    Text(e[j].value, style: tt.titleLarge),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
               ],
             ),
           ),
@@ -537,23 +597,27 @@ class _VerdictCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       color: verdict.passed ? cs.primaryContainer : cs.errorContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              verdict.passed ? 'PASS' : 'FAIL',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-            for (final c in verdict.checks)
-              Text('${c.passed ? '✓' : '✗'} ${c.name}: ${c.detail}'),
-            const SizedBox(height: 8),
-            SelectableText(
-              'Record hash: ${hash.substring(0, 12)}',
-              style: const TextStyle(fontFamily: 'monospace'),
-            ),
-          ],
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.topLeft,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                verdict.passed ? 'PASS' : 'FAIL',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              for (final c in verdict.checks)
+                Text('${c.passed ? '✓' : '✗'} ${c.name}: ${c.detail}'),
+              const SizedBox(height: 8),
+              SelectableText(
+                'Record hash: ${hash.substring(0, 12)}',
+                style: const TextStyle(fontFamily: 'monospace'),
+              ),
+            ],
+          ),
         ),
       ),
     );
