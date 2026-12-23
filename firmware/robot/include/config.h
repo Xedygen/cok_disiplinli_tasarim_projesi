@@ -33,7 +33,8 @@ constexpr bool MOTOR_L_REVERSED = false, MOTOR_R_REVERSED = false;
 // As mounted on the robot: X up, Y to the front, Z along the axle (to the left). Measured at rest on the
 // back stand: acc (7330, 3640, -460) -> about -26 deg pitch.
 constexpr int IMU_FWD_AXIS = 1, IMU_UP_AXIS = 0, IMU_AXLE_AXIS = 2;
-constexpr float IMU_FWD_SIGN = 1, IMU_UP_SIGN = 1, IMU_PITCH_GYRO_SIGN = 1, IMU_YAW_GYRO_SIGN = 1;
+// Front = the way the motors drive on a positive command (bench `motor l 30`); chip Y points to the back.
+constexpr float IMU_FWD_SIGN = -1, IMU_UP_SIGN = 1, IMU_PITCH_GYRO_SIGN = -1, IMU_YAW_GYRO_SIGN = 1;
 
 // ---- mechanics ----
 constexpr float WHEEL_D_M = 0.065f;
@@ -56,7 +57,7 @@ constexpr float MOTOR_DEADBAND = 0.02f;                       // duty below whic
 // ---- control loop ----
 constexpr float LOOP_HZ = 200.0f;
 constexpr float FILTER_ALPHA = 0.98f;                         // complementary filter, gyro weight
-constexpr float BALANCE_TRIM_DEG = 2.7f;                      // upright angle offset (model CoM lean), tune on robot
+constexpr float BALANCE_TRIM_DEG = -2.7f;                      // upright angle offset (model CoM lean), tune on robot
 constexpr float FAULT_TILT_DEG = 40.0f;                       // cut motors past this
 constexpr float ARM_TILT_DEG = 3.0f;                          // start balancing once held this upright...
 constexpr float ARM_HOLD_S = 0.5f;                            // ...for this long
