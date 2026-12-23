@@ -9,6 +9,7 @@
 
 extern int g_reset_reason;   // main.cpp
 extern uint32_t g_brownouts;
+extern char g_crash[];
 
 namespace {
 const char *const MODE_NAMES[] = {"IDLE", "BALANCING", "MANUAL", "DOCKING", "DOCKED", "FAULT"};
@@ -218,6 +219,8 @@ void poll_dashboard() {
 }
 
 void stream_dashboard() {
+    static uint32_t frames = 0;
+    if (g_crash[0] && frames++ % 50 == 0) link_reply(g_crash, strlen(g_crash));   // 1 Hz, lands in the dashboard log
     RobotDebug d = robot_debug();
     char buf[512];
     int n = snprintf(buf, sizeof buf,

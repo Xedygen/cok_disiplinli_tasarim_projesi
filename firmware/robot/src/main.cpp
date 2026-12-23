@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <Wire.h>
+#include <esp_core_dump.h>
 #include <esp_system.h>
 
 #include "config.h"
@@ -13,6 +14,20 @@
 
 int g_reset_reason = 0;      // also streamed to the dashboard, so a reset on battery shows up in its log
 uint32_t g_brownouts = 0;
+char g_crash[200] = "";     // last panic from the flash core dump, streamed so a crash on battery can be decoded
+
+// The panic handler saves a core dump to flash; read its PC and backtrace (decode with addr2line on firmware.elf).
+void read_crash() {
+    esp_core_dump_summary_t c;
+    if (esp_core_dump_get_summary(&c) != ESP_OK) return;
+    int n = snprintf(g_crash, sizeof g_crash, "{\"crash\":\"%s\",\"pc\":\"0x%08lx\",\"cause\":%lu,\"vaddr\":\"0x%08lx\",\"bt\":\"",
+                     c.exc_task, (unsigned long)c.exc_pc, (unsigned long)c.ex_info.exc_cause,
+                     (unsigned long)c.ex_info.exc_vaddr);
+    for (uint32_t i = 0; i < c.exc_bt_info.depth && n < (int)sizeof g_crash - 16; i++)
+        n += snprintf(g_crash + n, sizeof g_crash - n, "0x%08lx ", (unsigned long)c.exc_bt_info.bt[i]);
+    snprintf(g_crash + n, sizeof g_crash - n, "\"}");
+    Serial.printf("robot: last crash %s\n", g_crash);
+}
 
 namespace {
 int missing = 0;   // self-check problems found at boot
@@ -112,6 +127,7 @@ void setup() {
     delay(200);
     Serial.println("robot: boot self-check");
     report_reset();
+    read_crash();
     check_inputs();
     if (!drive_begin()) problem("motor PWM setup, motors stay off");   // motors off before anything slow
     Serial.println("check: motor driver has no feedback; verify with `bench`, `motor l 20 500`, `enc`");
