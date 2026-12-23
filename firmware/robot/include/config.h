@@ -65,7 +65,7 @@ constexpr float IMU_CAL_MAX_SPREAD_DPS = 4.0f;                // boot gyro calib
 constexpr float SPEED_WINDOW_S = 0.1f;                        // sliding window for encoder speed
 
 // Inner loop: tilt error -> duty
-constexpr float ANGLE_KP = 0.070f, ANGLE_KI = 0.0f, ANGLE_KD = 0.0022f;
+constexpr float ANGLE_KP = 0.045f, ANGLE_KI = 0.0f, ANGLE_KD = 0.0030f;
 // Outer loop: wheel speed error -> tilt setpoint
 constexpr float SPEED_KP = 6.0f, SPEED_KI = 2.0f, MAX_LEAN_DEG = 8.0f;
 // Position: distance error -> speed setpoint
