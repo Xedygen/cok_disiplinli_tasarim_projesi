@@ -12,8 +12,8 @@
          height:100vh; display:grid; grid-template-columns:260px 1fr 360px; gap:10px; padding:10px; }
   section { background:var(--panel); border-radius:8px; padding:10px; overflow:auto; min-height:0; }
   h2 { font-size:13px; margin:0 0 8px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
-  .kv { display:grid; grid-template-columns:auto 1fr; gap:3px 18px; font-variant-numeric:tabular-nums; }
-  .kv span:nth-child(even) { font-family:ui-monospace,monospace; white-space:nowrap; }
+  .kv { display:grid; grid-template-columns:96px minmax(0,1fr); gap:3px 8px; font-variant-numeric:tabular-nums; }
+  .kv span:nth-child(even) { font:12px ui-monospace,monospace; white-space:pre; overflow:hidden; }
   .kv span:nth-child(odd) { color:var(--dim); }
   .big { font-size:30px; font-weight:700; font-variant-numeric:tabular-nums; }
   #conn.off { color:var(--red); }
@@ -186,7 +186,7 @@ function kv() {
     : "bağlantı yok";
   $("conn").className = on ? "" : "off";
   if (!last) return;
-  const d = last, f = (x, n = 2) => (+x).toFixed(n);
+  const d = last, f = (x, n = 2, w = 7) => (+x).toFixed(n).padStart(w);
   $("tiltBig").textContent = f(d.tilt);
   const rows = [
     ["mod", MODES[d.mode] + (d.bench ? " [bench]" : "")], ["IMU", d.ok ? "ok" : "KAYIP"],
@@ -195,8 +195,8 @@ function kv() {
     ["motor u", f(d.u, 3)], ["hız tahmini", f(d.v, 3) + " m/s"], ["konum tahmini", f(d.x, 3) + " m"],
     ["VBAT", f(d.vbat) + " V"],
     ...(d.emf ? [["EMF sol / sağ", f(d.emf[0]) + " / " + f(d.emf[1]) + " V"],
-                 ["akım sol / sağ", f(d.i[0]) + " / " + f(d.i[1]) + " A"], ["tork", f(d.torque, 4) + " N·m"]] : []), ["ivme ham X/Y/Z", d.acc.join(" ")],
-    ["gyro X/Y/Z °/s", d.gyro.map(g => f(g, 1)).join(" ")], ["geç döngü", d.late],
+                 ["akım sol / sağ", f(d.i[0]) + " / " + f(d.i[1]) + " A"], ["tork", f(d.torque, 4) + " N·m"]] : []), ["ivme ham X/Y/Z", d.acc.map(a => String(a).padStart(6)).join("")],
+    ["gyro X/Y/Z °/s", d.gyro.map(g => f(g, 1, 6)).join("")], ["geç döngü", d.late],
   ];
   $("kv").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
 }
