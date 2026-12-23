@@ -10,7 +10,7 @@ constexpr int PIN_PWMB = 7, PIN_BIN1 = 15, PIN_BIN2 = 16;     // TB6612 B = righ
 constexpr int PIN_STBY = 17;
 constexpr bool ENCODERS_FITTED = false;                       // breadboard build has none; speed is estimated instead
 // Back-EMF sense: each motor terminal -> 47k -> pin -> 10k -> GND. ADC1 only (ADC2 is unusable with Wi-Fi).
-constexpr bool BOOT_IN_BENCH = true;   // boot with motors off; balance starts only on `exit`
+constexpr bool BOOT_IN_BENCH = false;  // true: boot with motors off, balance only on `exit`
 constexpr bool EMF_FITTED = false;  // on hold: needs PWMB on GPIO18 and the 4 dividers wired
 constexpr int PIN_EMF_AO1 = 2, PIN_EMF_AO2 = 3, PIN_EMF_BO1 = 7, PIN_EMF_BO2 = 10;
 constexpr float EMF_DIVIDER = (47.0f + 10.0f) / 10.0f;
@@ -64,7 +64,7 @@ constexpr float LEAN_PER_MPS = 8.0f;                           // no encoders: s
 constexpr float MOTOR_V_MAX = 12.0f;                          // motor rating (was 6 for the TT motors)
 constexpr uint32_t PWM_HZ = 20000;
 constexpr int PWM_BITS = 10;
-constexpr float MOTOR_DEADBAND = 0.02f;                       // duty below which the gearbox does not move
+constexpr float MOTOR_DEADBAND = 0.08f;                       // duty below which the gearbox does not move (12 V TT needs ~1 V)
 
 // ---- control loop ----
 constexpr float LOOP_HZ = 200.0f;
@@ -78,7 +78,7 @@ constexpr float IMU_CAL_MAX_SPREAD_DPS = 4.0f;                // boot gyro calib
 constexpr float SPEED_WINDOW_S = 0.1f;                        // sliding window for encoder speed
 
 // Inner loop: tilt error -> duty
-constexpr float ANGLE_KP = 0.045f, ANGLE_KI = 0.0f, ANGLE_KD = 0.0030f;
+constexpr float ANGLE_KP = 0.060f, ANGLE_KI = 0.0f, ANGLE_KD = 0.0040f;   // 12 V motors: +33 % for faster recovery
 // Outer loop: wheel speed error -> tilt setpoint
 constexpr float SPEED_KP = 6.0f, SPEED_KI = 2.0f, MAX_LEAN_DEG = 8.0f;
 // Position: distance error -> speed setpoint
@@ -111,7 +111,7 @@ constexpr int DOCK_DEBOUNCE_LOOPS = 3;                        // detect pad must
 constexpr float DOCK_IDLE_CONTACT_S = 1.0f;                   // powered up resting on the dock -> DOCKED
 
 // ---- links ----
-constexpr int8_t WIFI_TX_QDBM = 44;   // 11 dBm (0.25 dBm units); default 19.5 dBm spikes can brown out a weak 5 V BEC
+constexpr int8_t WIFI_TX_QDBM = 34;   // 8.5 dBm (0.25 dBm units); default 19.5 dBm spikes can brown out a weak 5 V BEC
 constexpr uint8_t WIFI_CHANNEL = 1;                           // ESP-NOW and SoftAP share it (D3)
 constexpr uint16_t TELEMETRY_PORT = 4210;                     // UDP broadcast to 192.168.4.255 (L2)
 constexpr uint32_t TELEMETRY_MS = 200;
