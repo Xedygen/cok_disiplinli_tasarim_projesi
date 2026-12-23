@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>ÇDTP robot IMU</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --line:#2c333d; --fg:#e6e9ee; --dim:#8b95a3;
+          --a:#4fb3ff; --b:#ffb547; --c:#7ee07e; --d:#ff6b9a; --red:#e5484d; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.35 system-ui, sans-serif;
+         height:100vh; display:grid; grid-template-columns:260px 1fr 360px; gap:10px; padding:10px; }
+  section { background:var(--panel); border-radius:8px; padding:10px; overflow:auto; min-height:0; }
+  h2 { font-size:13px; margin:0 0 8px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  .kv { display:grid; grid-template-columns:1fr auto; gap:3px 8px; font-variant-numeric:tabular-nums; }
+  .kv span:nth-child(odd) { color:var(--dim); }
+  .big { font-size:30px; font-weight:700; font-variant-numeric:tabular-nums; }
+  #conn.off { color:var(--red); }
+  button { font:inherit; padding:8px 10px; border-radius:6px; border:1px solid var(--line);
+           background:#242a33; color:var(--fg); cursor:pointer; width:100%; margin-top:6px; }
+  button:hover { background:#2d3540; }
+  #kill { background:var(--red); border-color:var(--red); font-weight:700; font-size:18px; padding:14px; }
+  #charts { display:grid; grid-template-rows:repeat(3,1fr); gap:10px; padding:0; background:none; }
+  .chart { background:var(--panel); border-radius:8px; padding:8px; position:relative; min-height:0; }
+  .chart canvas { width:100%; height:100%; display:block; }
+  .legend { position:absolute; top:8px; left:12px; font-size:12px; }
+  .legend i { display:inline-block; width:10px; height:3px; margin:0 4px 3px 10px; vertical-align:middle; }
+  .p { display:grid; grid-template-columns:62px 1fr 74px; gap:6px; align-items:center; margin-bottom:6px; }
+  .p label { font-family:ui-monospace, monospace; }
+  .p small { grid-column:1 / -1; color:var(--dim); margin-top:-4px; }
+  input[type=number], #cmd { background:#11151a; color:var(--fg); border:1px solid var(--line); border-radius:4px;
+           padding:4px; font:inherit; width:100%; }
+  input[type=range] { width:100%; }
+  #log { font:12px ui-monospace, monospace; white-space:pre-wrap; background:#11151a; border-radius:4px;
+         padding:6px; height:160px; overflow:auto; margin-top:6px; }
+  textarea { width:100%; height:90px; background:#11151a; color:var(--fg); border:1px solid var(--line);
+             font:11px ui-monospace, monospace; }
+  .row { display:flex; gap:6px; } .row button { margin-top:6px; }
+</style>
+</head>
+<body>
+<section>
+  <h2>Durum <span id="conn" class="off">bağlantı yok</span></h2>
+  <div class="big" id="tiltBig">--</div>
+  <div style="color:var(--dim);margin-bottom:8px">tilt (°), 0 = denge noktası</div>
+  <div class="kv" id="kv"></div>
+  <button id="kill" title="Boşluk tuşu">DURDUR (motorlar kapalı)</button>
+  <button id="resume">Devam (dengeye dön)</button>
+  <button id="cal">Gyro kalibre et (önce DURDUR, robotu sabit tut)</button>
+  <p style="color:var(--dim);font-size:12px">DURDUR denge sırasında da motorları keser, robot düşer.
+    Devam dedikten sonra robot dik tutulunca 0.5 s içinde dengeye girer.</p>
+</section>
+
+<section id="charts">
+  <div class="chart"><div class="legend"><i style="background:var(--a)"></i>tilt
+    <i style="background:var(--b)"></i>ivmeölçer açısı − trim <i style="background:var(--c)"></i>filtreli açı − trim</div>
+    <canvas id="c1"></canvas></div>
+  <div class="chart"><div class="legend"><i style="background:var(--a)"></i>pitch hızı °/s
+    <i style="background:var(--b)"></i>yaw hızı °/s</div><canvas id="c2"></canvas></div>
+  <div class="chart"><div class="legend"><i style="background:var(--c)"></i>motor komutu u (−1..1)
+    <i style="background:var(--d)"></i>hız tahmini m/s</div><canvas id="c3"></canvas></div>
+</section>
+
+<section>
+  <h2>Ayarlar</h2>
+  <div id="params">Robottan değerler bekleniyor…</div>
+  <div class="row"><button id="reload">Robottan yenile</button><button id="copy">config.h satırları</button></div>
+  <textarea id="cfg" readonly hidden></textarea>
+  <h2 style="margin-top:12px">Konsol</h2>
+  <input id="cmd" placeholder="komut, ör. status, tune, help (Enter)">
+  <div id="log"></div>
+</section>
+
+<script>
+const MODES = ["IDLE", "BALANCING", "MANUAL", "DOCKING", "DOCKED", "FAULT"];
+const CONFIG = { kp:"ANGLE_KP", ki:"ANGLE_KI", kd:"ANGLE_KD", skp:"SPEED_KP", ski:"SPEED_KI",
+  trim:"BALANCE_TRIM_DEG", maxlean:"MAX_LEAN_DEG", deadband:"MOTOR_DEADBAND", vmax:"MOTOR_V_MAX",
+  yawkp:"YAW_RATE_KP", alpha:"FILTER_ALPHA" };
+const N = 500;                                 // 10 s at 50 Hz
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $ = id => document.getElementById(id);
+
+const series = { tilt:[], acc:[], filt:[], pdps:[], ydps:[], u:[], v:[] };
+let last = null, lastAt = 0, count = 0, hz = 0, trim = 0, tune = [];
+
+function log(text) {
+  const el = $("log");
+  el.textContent += text.replace(/\s+$/, "") + "\n";
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-15000);
+  el.scrollTop = el.scrollHeight;
+}
+
+async function send(cmd) {
+  try {
+    const r = await fetch("/cmd", { method:"POST", headers:{ "X-Dashboard":"1" }, body:cmd });
+    if (!r.ok) log("! " + cmd + ": " + r.status + " " + r.statusText);
+  } catch (e) { log("! " + cmd + ": " + e); }
+}
+
+function push(key, v) { const a = series[key]; a.push(v); if (a.length > N) a.shift(); }
+
+function onImu(d) {
+  last = d; lastAt = performance.now(); count++;
+  push("tilt", d.tilt); push("acc", d.accel_pitch - trim); push("filt", d.pitch - trim);
+  push("pdps", d.pitch_dps); push("ydps", d.yaw_dps); push("u", d.u); push("v", d.v);
+}
+
+function showTune(list) {
+  tune = list;
+  const t = list.find(p => p.n === "trim"); if (t) trim = t.v;
+  const box = $("params"); box.textContent = "";
+  for (const p of list) {
+    const row = document.createElement("div"); row.className = "p";
+    const step = (p.hi - p.lo) / 1000;
+    row.innerHTML = `<label>${p.n}</label><input type="range" min="${p.lo}" max="${p.hi}" step="${step}">`
+      + `<input type="number" min="${p.lo}" max="${p.hi}" step="any"><small></small>`;
+    const [range, num] = row.querySelectorAll("input");
+    row.querySelector("small").textContent = p.d;
+    range.value = num.value = p.v;
+    range.oninput = () => { num.value = (+range.value).toPrecision(4); };
+    const commit = v => {
+      v = +v;
+      if (!(v >= p.lo && v <= p.hi)) { log(`! ${p.n} ${p.lo}..${p.hi} arası olmalı`); num.value = p.v; return; }
+      send(`set ${p.n} ${v}`);
+      setTimeout(() => send("tunejson"), 250);
+    };
+    range.onchange = () => commit(range.value);
+    num.onchange = () => commit(num.value);
+    box.appendChild(row);
+  }
+}
+
+const es = new EventSource("/events");
+es.onmessage = ev => {
+  const d = JSON.parse(ev.data);
+  if (d.imu) onImu(d);
+  else if (d.tune) showTune(d.tune);
+  else if (d.reply !== undefined) log(d.reply);
+  else if (d.battery_pct !== undefined && !last) lastAt = performance.now();   // 5 Hz broadcast: robot is there
+};
+
+setInterval(() => { hz = count; count = 0; }, 1000);
+setInterval(() => { if (!tune.length) send("tunejson"); }, 1500);
+
+function kv() {
+  const on = performance.now() - lastAt < 1000;
+  $("conn").textContent = on ? `bağlı, ${hz} Hz` : "bağlantı yok";
+  $("conn").className = on ? "" : "off";
+  if (!last) return;
+  const d = last, f = (x, n = 2) => (+x).toFixed(n);
+  $("tiltBig").textContent = f(d.tilt);
+  const rows = [
+    ["mod", MODES[d.mode] + (d.bench ? " [bench]" : "")], ["IMU", d.ok ? "ok" : "KAYIP"],
+    ["filtreli açı", f(d.pitch) + "°"], ["ivmeölçer açısı", f(d.accel_pitch) + "°"],
+    ["pitch hızı", f(d.pitch_dps) + " °/s"], ["yaw hızı", f(d.yaw_dps) + " °/s"], ["yön", f(d.heading, 1) + "°"],
+    ["motor u", f(d.u, 3)], ["hız tahmini", f(d.v, 3) + " m/s"], ["konum tahmini", f(d.x, 3) + " m"],
+    ["VBAT", f(d.vbat) + " V"], ["ivme ham X/Y/Z", d.acc.join(" ")],
+    ["gyro X/Y/Z °/s", d.gyro.map(g => f(g, 1)).join(" ")], ["geç döngü", d.late],
+  ];
+  $("kv").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
+}
+
+function draw(id, lines, fixed) {
+  const cv = $(id), dpr = devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  let lo = Infinity, hi = -Infinity;
+  for (const [k] of lines) for (const v of series[k]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if (fixed) { lo = Math.min(lo, -fixed); hi = Math.max(hi, fixed); }
+  if (!isFinite(lo)) { lo = -1; hi = 1; }
+  const pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad;
+  const y = v => h - 4 - (v - lo) / (hi - lo) * (h - 26), top = 22;
+  g.strokeStyle = css("--line"); g.fillStyle = css("--dim"); g.font = "11px system-ui"; g.lineWidth = 1;
+  for (const v of [lo + pad, 0, hi - pad]) {
+    g.beginPath(); g.moveTo(40, y(v)); g.lineTo(w, y(v)); g.stroke();
+    g.fillText(v.toFixed(2), 2, y(v) + 4);
+  }
+  for (const [k, color] of lines) {
+    const a = series[k]; if (a.length < 2) continue;
+    g.strokeStyle = css(color); g.lineWidth = 1.5; g.beginPath();
+    a.forEach((v, i) => { const x = 40 + (w - 40) * (i + N - a.length) / (N - 1); i ? g.lineTo(x, y(v)) : g.moveTo(x, y(v)); });
+    g.stroke();
+  }
+}
+
+(function frame() {
+  kv();
+  draw("c1", [["acc", "--b"], ["filt", "--c"], ["tilt", "--a"]], 3);
+  draw("c2", [["pdps", "--a"], ["ydps", "--b"]], 10);
+  draw("c3", [["u", "--c"], ["v", "--d"]], 0.2);
+  requestAnimationFrame(frame);
+})();
+
+$("kill").onclick = () => send("kill");
+$("resume").onclick = () => send("exit");
+$("cal").onclick = () => send("cal");
+$("reload").onclick = () => send("tunejson");
+$("copy").onclick = () => {
+  const ta = $("cfg"); ta.hidden = false;
+  ta.value = tune.map(p => `constexpr float ${CONFIG[p.n] || p.n} = ${p.v}f;`).join("\n");
+  ta.select();
+};
+$("cmd").onkeydown = e => {
+  if (e.key !== "Enter" || !e.target.value.trim()) return;
+  log("> " + e.target.value); send(e.target.value.trim()); e.target.value = "";
+};
+addEventListener("keydown", e => {
+  if (e.code === "Space" && e.target.tagName !== "INPUT") { e.preventDefault(); send("kill"); }
+});
+</script>
+</body>
+</html>

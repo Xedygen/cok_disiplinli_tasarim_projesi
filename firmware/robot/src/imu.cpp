@@ -76,6 +76,12 @@ bool imu_begin() {
           write_reg(REG_ACCEL_CONFIG, 0x08)))      // +-4 g
         return false;
     delay(100);
+    if (!imu_calibrate()) return false;
+    ready = true;
+    return true;
+}
+
+bool imu_calibrate() {
     float spread = 0;
     for (int t = 1; t <= CAL_TRIES; t++) {
         if (!calibrate(spread)) return false;
@@ -84,9 +90,10 @@ bool imu_begin() {
     }
     if (spread > IMU_CAL_MAX_SPREAD_DPS) Serial.println("imu: WARNING gyro bias taken while moving; reboot still");
     Serial.printf("imu: gyro bias %.2f %.2f %.2f dps\n", gyro_bias[0], gyro_bias[1], gyro_bias[2]);
-    ready = true;
     return true;
 }
+
+void imu_set_alpha(float a) { filter.alpha = a; }
 
 ImuSample imu_read(float dt) {
     ImuSample s = {};

@@ -7,6 +7,7 @@ struct RobotDebug {
     uint8_t mode;
     bool bench, imu_ok, contact, charging, dock_armed;
     float tilt, accel_pitch, pitch_dps, yaw_dps, heading, x, v, vbat_fast, vbat_slow;
+    float u;                 // mean motor command applied, -1..1
     int16_t accel_raw[3];
     float gyro_dps[3];
     uint16_t ir_window[3];   // edges per receiver in the last IR window
@@ -19,17 +20,20 @@ struct Tuning {
     float skp, ski;         // speed PI
     float trim, max_lean;   // degrees
     float deadband, v_max, yaw_kp;
+    float alpha;            // complementary filter gyro weight (FILTER_ALPHA)
 };
 
 void robot_begin();              // starts the control task; call after imu_begin, drive_begin, link_begin
 Telemetry robot_telemetry();     // thread-safe snapshot for the telemetry sender
 RobotDebug robot_debug();
 
-// Bench mode: control logic stops, motors stay off except for a timed single-motor test. Refused while balancing.
-bool robot_bench(bool on);
+// Bench mode: control logic stops, motors stay off except for a timed single-motor test. Refused while balancing
+// unless force (the remote kill switch: the robot falls over).
+bool robot_bench(bool on, bool force = false);
+bool robot_request_cal();        // re-average the gyro bias (~5 s) in bench mode; false if not in bench
 // side 0 = left, 1 = right; cmd is clamped to +-BENCH_MAX_CMD and ms to BENCH_MAX_MS. False if not in bench mode.
 bool robot_bench_motor(int side, float cmd, uint32_t ms);
 void robot_bench_stop();
-uint32_t robot_ir_edges(int i);
+uint32_t robot_ir_edges(int i);   // free-running edge counter of receiver i (0 L, 1 C, 2 R)
 Tuning robot_tuning();
-void robot_set_tuning(const Tuning &t);   // takes effect on the next control loop  // free-running edge counter of receiver i (0 L, 1 C, 2 R)
+void robot_set_tuning(const Tuning &t);   // takes effect on the next control loop

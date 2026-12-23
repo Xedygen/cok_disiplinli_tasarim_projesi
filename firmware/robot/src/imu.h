@@ -14,3 +14,5 @@ struct ImuSample {
 
 bool imu_begin();                 // wakes the chip and calibrates the gyro; keep the robot still
 ImuSample imu_read(float dt);     // control task only (one I2C user)
+bool imu_calibrate();             // ~5 s gyro bias average, control task only, motors must be off
+void imu_set_alpha(float a);      // complementary filter gyro weight, control task only

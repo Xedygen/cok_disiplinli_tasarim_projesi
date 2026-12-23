@@ -25,4 +25,10 @@ extern QueueHandle_t glove_cmds;
 
 bool link_begin();
 void link_send(const Telemetry &t);
-uint32_t link_glove_age_ms();   // since the last glove packet (command or heartbeat); UINT32_MAX = never
+uint32_t link_glove_age_ms();
+
+// Dashboard (tools/imu-dashboard): text commands arrive on CMD_PORT; replies and the fast stream go back to the
+// last sender only, so the phone's 5 Hz broadcast is unchanged. Console task only.
+size_t link_poll_cmd(char *buf, size_t n);          // one datagram as a C string, 0 = none
+bool link_client_active();                          // a dashboard sent something within DASH_TIMEOUT_MS
+void link_reply(const char *text, size_t len);      // to the dashboard, if active   // since the last glove packet (command or heartbeat); UINT32_MAX = never

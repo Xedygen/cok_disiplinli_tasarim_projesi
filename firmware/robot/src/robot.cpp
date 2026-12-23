@@ -29,8 +29,9 @@ bool bench_on = false;
 int bench_side = 0;
 float bench_cmd = 0;
 uint32_t bench_until = 0;
+bool cal_req = false;
 Tuning tune = {ANGLE_KP,         ANGLE_KI,     ANGLE_KD,       SPEED_KP,    SPEED_KI,
-               BALANCE_TRIM_DEG, MAX_LEAN_DEG, MOTOR_DEADBAND, MOTOR_V_MAX, YAW_RATE_KP};
+               BALANCE_TRIM_DEG, MAX_LEAN_DEG, MOTOR_DEADBAND, MOTOR_V_MAX, YAW_RATE_KP, FILTER_ALPHA};
 
 struct Sensors {
     ImuSample imu;      // last good sample
@@ -234,6 +235,7 @@ void apply_tuning() {
     speed_pid.kp = tn.skp, speed_pid.ki = tn.ski;
     speed_pid.i_limit = tn.max_lean / (tn.ski > 0 ? tn.ski : 1);
     drive_set_limits(tn.deadband, tn.v_max);
+    imu_set_alpha(tn.alpha);
 }
 
 void step(float dt) {
@@ -242,8 +244,13 @@ void step(float dt) {
     sense(s, dt);
 
     portENTER_CRITICAL(&mux);
-    bool bench = bench_on;
+    bool bench = bench_on, cal = cal_req;
+    cal_req = false;
     portEXIT_CRITICAL(&mux);
+    if (bench && cal) {
+        drive_off();
+        imu_calibrate();                                         // blocks ~5 s; motors are off in bench mode
+    }
 
     if (bench) {
         mode = MODE_IDLE;
@@ -277,7 +284,7 @@ void step(float dt) {
     }
 
     RobotDebug d = {(uint8_t)mode, bench, s.imu_ok, s.contact, s.charging, dock_armed, s.tilt, s.imu.accel_pitch,
-                    s.imu.pitch_dps, s.imu.yaw_dps, s.heading, s.x, s.v, s.vbat_fast, s.vbat_slow,
+                    s.imu.pitch_dps, s.imu.yaw_dps, s.heading, s.x, s.v, s.vbat_fast, s.vbat_slow, drive_cmd(),
                     {s.imu.accel_raw[0], s.imu.accel_raw[1], s.imu.accel_raw[2]},
                     {s.imu.gyro_dps[0], s.imu.gyro_dps[1], s.imu.gyro_dps[2]},
                     {s.ir_window[0], s.ir_window[1], s.ir_window[2]}, late_loops};
@@ -330,10 +337,10 @@ RobotDebug robot_debug() {
     return d;
 }
 
-bool robot_bench(bool on) {
+bool robot_bench(bool on, bool force) {
     bool ok = true;
     portENTER_CRITICAL(&mux);
-    if (on && is_active((Mode)dbg.mode) && !bench_on) ok = false;   // never drop a balancing robot
+    if (on && !force && is_active((Mode)dbg.mode) && !bench_on) ok = false;   // never drop a balancing robot
     else bench_on = on, bench_until = millis();                     // any running motor test stops
     portEXIT_CRITICAL(&mux);
     return ok;
@@ -347,6 +354,14 @@ bool robot_bench_motor(int side, float cmd, uint32_t ms) {
         bench_cmd = clampf(cmd, -BENCH_MAX_CMD, BENCH_MAX_CMD);
         bench_until = millis() + (ms < BENCH_MAX_MS ? ms : BENCH_MAX_MS);
     }
+    portEXIT_CRITICAL(&mux);
+    return ok;
+}
+
+bool robot_request_cal() {
+    portENTER_CRITICAL(&mux);
+    bool ok = bench_on;
+    if (ok) cal_req = true, bench_until = millis();
     portEXIT_CRITICAL(&mux);
     return ok;
 }

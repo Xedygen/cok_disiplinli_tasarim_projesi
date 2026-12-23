@@ -18,7 +18,10 @@
 QueueHandle_t glove_cmds;
 
 namespace {
-WiFiUDP udp;
+WiFiUDP udp, cmd_udp;
+IPAddress client_ip;
+uint16_t client_port = 0;
+uint32_t client_seen_ms = 0;
 SeqFilter seq_filter;
 volatile uint32_t glove_seen_ms = 0;
 volatile bool glove_seen = false;
@@ -54,6 +57,7 @@ bool link_begin() {
     if (esp_now_init() != ESP_OK) return false;
     esp_now_register_recv_cb(on_recv);
     udp.begin(TELEMETRY_PORT);
+    cmd_udp.begin(CMD_PORT);
     Serial.printf("link: SoftAP %s ch %u, AP MAC %s (put this in the glove)\n", AP_SSID, WIFI_CHANNEL,
                   WiFi.softAPmacAddress().c_str());
     return true;
@@ -74,3 +78,23 @@ void link_send(const Telemetry &t) {
 }
 
 uint32_t link_glove_age_ms() { return glove_seen ? millis() - glove_seen_ms : UINT32_MAX; }
+
+size_t link_poll_cmd(char *buf, size_t n) {
+    if (cmd_udp.parsePacket() <= 0) return 0;
+    size_t len = cmd_udp.read((uint8_t *)buf, n - 1);
+    while (cmd_udp.available()) cmd_udp.read();   // drop an oversized tail
+    buf[len] = 0;
+    client_ip = cmd_udp.remoteIP();
+    client_port = cmd_udp.remotePort();
+    client_seen_ms = millis();
+    return len;
+}
+
+bool link_client_active() { return client_port && millis() - client_seen_ms < DASH_TIMEOUT_MS; }
+
+void link_reply(const char *text, size_t len) {
+    if (!link_client_active() || !len) return;
+    cmd_udp.beginPacket(client_ip, client_port);
+    cmd_udp.write((const uint8_t *)text, len);
+    cmd_udp.endPacket();
+}

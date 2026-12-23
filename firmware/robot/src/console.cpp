@@ -11,13 +11,24 @@ namespace {
 const char *const MODE_NAMES[] = {"IDLE", "BALANCING", "MANUAL", "DOCKING", "DOCKED", "FAULT"};
 const char *mode_name(uint8_t m) { return m < 6 ? MODE_NAMES[m] : "?"; }
 
+// Where command replies go: Serial, or a buffer sent back to the dashboard as one datagram.
+struct BufPrint : Print {
+    char buf[1400];
+    size_t n = 0;
+    size_t write(uint8_t c) override {
+        if (n < sizeof buf) buf[n++] = (char)c;
+        return 1;
+    }
+};
+Print *out = &Serial;
+
 enum Stream { NONE, S_IMU, S_ENC, S_IR, S_PINS };
 Stream stream = NONE;
 uint32_t stream_until = 0, stream_next = 0;
 uint32_t ir_prev[3];
 
 void help() {
-    Serial.println(
+    out->println(
         "commands:\n"
         "  status            mode, tilt, battery, contact, glove age\n"
         "  bench | exit      enter/leave bench mode (only when not balancing; control logic stops)\n"
@@ -29,6 +40,8 @@ void help() {
         "  pins [s]          stream dock contact, charging, VBAT\n"
         "  tune              show the live tuning values\n"
         "  set <name> <v>    change one now (lost on reboot; copy good values into config.h)\n"
+        "  kill              motors off now, even while balancing (bench mode; `exit` resumes)\n"
+        "  cal               bench: re-average the gyro bias, keep the robot still ~5 s\n"
         "  any new line stops a running stream");
 }
 
@@ -36,11 +49,11 @@ void status() {
     RobotDebug d = robot_debug();
     Telemetry t = robot_telemetry();
     uint32_t age = link_glove_age_ms();
-    Serial.printf("mode %s%s  tilt %.1f  imu %s  vbat %.2f V (%u %%)  contact %d  charging %d  dock_armed %d\n",
+    out->printf("mode %s%s  tilt %.1f  imu %s  vbat %.2f V (%u %%)  contact %d  charging %d  dock_armed %d\n",
                   mode_name(d.mode), d.bench ? " [bench]" : "", d.tilt, d.imu_ok ? "ok" : "LOST", d.vbat_slow,
                   t.battery_pct, d.contact, d.charging, d.dock_armed);
-    if (age == UINT32_MAX) Serial.printf("glove never seen  last_cmd %u  late loops %u\n", t.last_cmd, d.late_loops);
-    else Serial.printf("glove %u ms ago  last_cmd %u  late loops %u\n", age, t.last_cmd, d.late_loops);
+    if (age == UINT32_MAX) out->printf("glove never seen  last_cmd %u  late loops %u\n", t.last_cmd, d.late_loops);
+    else out->printf("glove %u ms ago  last_cmd %u  late loops %u\n", age, t.last_cmd, d.late_loops);
 }
 
 void stream_line() {
@@ -101,27 +114,40 @@ const Param PARAMS[] = {
     {"deadband", &Tuning::deadband, 0, 0.3f, "duty kick past gearbox stiction (MOTOR_DEADBAND)"},
     {"vmax", &Tuning::v_max, 1, 9, "motor voltage cap, V (MOTOR_V_MAX); 6 V motors, keep bursts short"},
     {"yawkp", &Tuning::yaw_kp, 0, 0.1f, "turn rate P (YAW_RATE_KP)"},
+    {"alpha", &Tuning::alpha, 0.5f, 0.999f, "complementary filter gyro weight (FILTER_ALPHA)"},
 };
 
 void show_tuning() {
     Tuning t = robot_tuning();
-    for (const Param &p : PARAMS) Serial.printf("  %-9s %9.4f   %s\n", p.name, t.*p.field, p.what);
+    for (const Param &p : PARAMS) out->printf("  %-9s %9.4f   %s\n", p.name, t.*p.field, p.what);
+}
+
+void tune_json() {
+    Tuning t = robot_tuning();
+    out->print("{\"tune\":[");
+    bool first = true;
+    for (const Param &p : PARAMS) {
+        out->printf("%s{\"n\":\"%s\",\"v\":%.5g,\"lo\":%g,\"hi\":%g,\"d\":\"%s\"}", first ? "" : ",", p.name,
+                    t.*p.field, p.lo, p.hi, p.what);
+        first = false;
+    }
+    out->print("]}");
 }
 
 void set_param(const char *name, const char *val) {
-    if (!name || !val) return (void)Serial.println("usage: set <name> <value>  (names: type tune)");
+    if (!name || !val) return (void)out->println("usage: set <name> <value>  (names: type tune)");
     for (const Param &p : PARAMS) {
         if (strcmp(name, p.name)) continue;
         char *end;
         float v = strtof(val, &end);
         if (end == val || v < p.lo || v > p.hi)
-            return (void)Serial.printf("set: %s must be %g..%g\n", p.name, p.lo, p.hi);
+            return (void)out->printf("set: %s must be %g..%g\n", p.name, p.lo, p.hi);
         Tuning t = robot_tuning();
         t.*p.field = v;
         robot_set_tuning(t);
-        return (void)Serial.printf("%s = %.4f\n", p.name, v);
+        return (void)out->printf("%s = %.4f\n", p.name, v);
     }
-    Serial.printf("set: unknown %s (type tune)\n", name);
+    out->printf("set: unknown %s (type tune)\n", name);
 }
 
 void command(char *line) {
@@ -130,24 +156,28 @@ void command(char *line) {
     char *a1 = strtok(nullptr, " \t"), *a2 = strtok(nullptr, " \t"), *a3 = strtok(nullptr, " \t");
     if (!strcmp(cmd, "help") || !strcmp(cmd, "?")) help();
     else if (!strcmp(cmd, "status")) status();
-    else if (!strcmp(cmd, "bench")) Serial.println(robot_bench(true) ? "bench: on, motors off" : "bench: refused, robot is balancing");
-    else if (!strcmp(cmd, "exit")) robot_bench(false), Serial.println("bench: off");
-    else if (!strcmp(cmd, "stop")) robot_bench_stop(), Serial.println("stopped");
+    else if (!strcmp(cmd, "bench")) out->println(robot_bench(true) ? "bench: on, motors off" : "bench: refused, robot is balancing");
+    else if (!strcmp(cmd, "exit")) robot_bench(false), out->println("bench: off");
+    else if (!strcmp(cmd, "stop")) robot_bench_stop(), out->println("stopped");
     else if (!strcmp(cmd, "motor")) {
         int side = a1 && (*a1 == 'l' || *a1 == 'L') ? 0 : a1 && (*a1 == 'r' || *a1 == 'R') ? 1 : -1;
-        if (side < 0 || !a2) return (void)Serial.println("usage: motor l|r <pct> [ms]");
+        if (side < 0 || !a2) return (void)out->println("usage: motor l|r <pct> [ms]");
         float cmdv = atof(a2) / 100.0f;
         uint32_t ms = a3 ? strtoul(a3, nullptr, 10) : 1000;
-        if (!robot_bench_motor(side, cmdv, ms)) return (void)Serial.println("motor: type `bench` first");
-        Serial.printf("motor %s %.0f %% for %u ms (limit %.0f %%, %u ms)\n", side ? "R" : "L", cmdv * 100, ms,
+        if (!robot_bench_motor(side, cmdv, ms)) return (void)out->println("motor: type `bench` first");
+        out->printf("motor %s %.0f %% for %u ms (limit %.0f %%, %u ms)\n", side ? "R" : "L", cmdv * 100, ms,
                       BENCH_MAX_CMD * 100, BENCH_MAX_MS);
     } else if (!strcmp(cmd, "imu")) start_stream(S_IMU, a1);
     else if (!strcmp(cmd, "enc")) start_stream(S_ENC, a1);
     else if (!strcmp(cmd, "ir")) start_stream(S_IR, a1);
     else if (!strcmp(cmd, "pins")) start_stream(S_PINS, a1);
     else if (!strcmp(cmd, "tune")) show_tuning();
+    else if (!strcmp(cmd, "tunejson")) tune_json();
+    else if (!strcmp(cmd, "kill")) robot_bench(true, true), out->println("kill: motors off (bench mode), `exit` resumes");
+    else if (!strcmp(cmd, "cal"))
+        out->println(robot_request_cal() ? "cal: keep still ~5 s" : "cal: `kill` or `bench` first (motors must be off)");
     else if (!strcmp(cmd, "set")) set_param(a1, a2);
-    else Serial.printf("unknown: %s (type help)\n", cmd);
+    else out->printf("unknown: %s (type help)\n", cmd);
 }
 
 void poll_serial() {
@@ -164,6 +194,33 @@ void poll_serial() {
             buf[n++] = c;
         }
     }
+}
+
+// One command per datagram from the dashboard; "hi" only keeps the stream alive.
+void poll_dashboard() {
+    char line[96];
+    while (link_poll_cmd(line, sizeof line)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!*line || !strcmp(line, "hi")) continue;
+        BufPrint reply;
+        out = &reply;
+        command(line);
+        out = &Serial;
+        link_reply(reply.buf, reply.n);
+    }
+}
+
+void stream_dashboard() {
+    RobotDebug d = robot_debug();
+    char buf[400];
+    int n = snprintf(buf, sizeof buf,
+                     "{\"imu\":1,\"t\":%lu,\"mode\":%u,\"bench\":%d,\"ok\":%d,\"tilt\":%.3f,\"pitch\":%.3f,"
+                     "\"accel_pitch\":%.3f,\"pitch_dps\":%.3f,\"yaw_dps\":%.3f,\"heading\":%.2f,\"u\":%.4f,"
+                     "\"v\":%.3f,\"x\":%.3f,\"vbat\":%.2f,\"acc\":[%d,%d,%d],\"gyro\":[%.2f,%.2f,%.2f],\"late\":%u}",
+                     (unsigned long)millis(), d.mode, d.bench, d.imu_ok, d.tilt, d.tilt + robot_tuning().trim,
+                     d.accel_pitch, d.pitch_dps, d.yaw_dps, d.heading, d.u, d.v, d.x, d.vbat_fast, d.accel_raw[0],
+                     d.accel_raw[1], d.accel_raw[2], d.gyro_dps[0], d.gyro_dps[1], d.gyro_dps[2], d.late_loops);
+    if (n > 0 && n < (int)sizeof buf) link_reply(buf, n);
 }
 
 void watch(uint32_t now) {
@@ -195,7 +252,7 @@ void watch(uint32_t now) {
 }
 
 void console_task(void *) {
-    uint32_t tele_next = millis();
+    uint32_t tele_next = millis(), dash_next = millis();
     for (;;) {
         uint32_t now = millis();
         if ((int32_t)(now - tele_next) >= 0) {
@@ -204,6 +261,8 @@ void console_task(void *) {
             if ((int32_t)(now - tele_next) >= 0) tele_next = now + TELEMETRY_MS;   // fell behind: resync
         }
         poll_serial();
+        poll_dashboard();
+        if (link_client_active() && (int32_t)(now - dash_next) >= 0) stream_dashboard(), dash_next = now + DASH_STREAM_MS;
         if (stream != NONE) {
             if ((int32_t)(now - stream_until) >= 0) stream = NONE, Serial.println("stream done");
             else if ((int32_t)(now - stream_next) >= 0) stream_line(), stream_next = now + 100;
@@ -216,5 +275,5 @@ void console_task(void *) {
 
 void console_begin() {
     help();
-    xTaskCreatePinnedToCore(console_task, "console", 4096, nullptr, 1, nullptr, 0);
+    xTaskCreatePinnedToCore(console_task, "console", 6144, nullptr, 1, nullptr, 0);
 }

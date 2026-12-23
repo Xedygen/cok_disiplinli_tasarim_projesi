@@ -102,6 +102,9 @@ constexpr int8_t WIFI_TX_QDBM = 44;   // 11 dBm (0.25 dBm units); default 19.5 d
 constexpr uint8_t WIFI_CHANNEL = 1;                           // ESP-NOW and SoftAP share it (D3)
 constexpr uint16_t TELEMETRY_PORT = 4210;                     // UDP broadcast to 192.168.4.255 (L2)
 constexpr uint32_t TELEMETRY_MS = 200;
+constexpr uint16_t CMD_PORT = 4211;                           // dashboard text commands (console syntax)
+constexpr uint32_t DASH_STREAM_MS = 20;                       // 50 Hz IMU stream to the dashboard
+constexpr uint32_t DASH_TIMEOUT_MS = 3000;                    // stop streaming when it goes quiet
 constexpr float BATT_EMPTY_V = 10.5f, BATT_FULL_V = 12.6f;    // battery_pct 0..100
 constexpr float BATT_MIN_ARM_V = 10.5f;                       // won't start balancing below (3.5 V/cell); 0 disables
 constexpr float BATT_WARN_V = 10.8f;                          // console warning below
