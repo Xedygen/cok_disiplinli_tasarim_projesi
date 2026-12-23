@@ -21,7 +21,8 @@ Version: 0.2 · Transport: ESP-NOW on channel 1, sent to the robot's SoftAP MAC 
 
 Rules:
 
-- One packet per recognised command. The glove may resend the same `seq` up to 3 times to survive packet loss.
+- One packet per recognised command. The glove may resend the same `seq` up to 3 times to survive packet loss, and keeps resending it for up to 800 ms until ESP-NOW reports a MAC-level ack.
+- If the glove's IMU stops answering (3 bad reads), it sends `STOP` and retries the sensor every 1 s. If Wi-Fi is down for 5 s it rejoins the SoftAP. A 3 s task watchdog reboots a hung glove.
 - FORWARD/BACKWARD = drive about 0.5 m then hold. LEFT/RIGHT = turn in place about 90° then hold (R-B-3).
   STOP = stop immediately and hold balance.
 - A new command overrides the one in progress.
