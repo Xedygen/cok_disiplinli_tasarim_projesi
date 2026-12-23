@@ -64,7 +64,7 @@ constexpr float LEAN_PER_MPS = 8.0f;                           // no encoders: s
 constexpr float MOTOR_V_MAX = 12.0f;                          // motor rating (was 6 for the TT motors)
 constexpr uint32_t PWM_HZ = 20000;
 constexpr int PWM_BITS = 10;
-constexpr float MOTOR_DEADBAND = 0.08f;                       // duty below which the gearbox does not move (12 V TT needs ~1 V)
+constexpr float MOTOR_DEADBAND = 0.04f;                       // duty below which the gearbox does not move (12 V TT needs ~1 V)
 
 // ---- control loop ----
 constexpr float LOOP_HZ = 200.0f;
@@ -78,7 +78,7 @@ constexpr float IMU_CAL_MAX_SPREAD_DPS = 4.0f;                // boot gyro calib
 constexpr float SPEED_WINDOW_S = 0.1f;                        // sliding window for encoder speed
 
 // Inner loop: tilt error -> duty
-constexpr float ANGLE_KP = 0.060f, ANGLE_KI = 0.0f, ANGLE_KD = 0.0040f;   // 12 V motors: +33 % for faster recovery
+constexpr float ANGLE_KP = 0.100f, ANGLE_KI = 0.0f, ANGLE_KD = 0.0015f;   // live-tuned 2026-12-24: low kd stops the ~11 Hz jiggle
 // Outer loop: wheel speed error -> tilt setpoint
 constexpr float SPEED_KP = 6.0f, SPEED_KI = 2.0f, MAX_LEAN_DEG = 8.0f;
 // Position: distance error -> speed setpoint
