@@ -26,6 +26,7 @@ struct Tuning {
     float alpha;            // complementary filter gyro weight (FILTER_ALPHA)
     float ke, rm, vd;       // back-EMF V/(m/s), winding ohm, body diode V
     float vloop;            // 1 = speed loop on the back-EMF speed, 0 = hold tilt only
+    float atrim;            // auto-trim rate, deg/s per unit motor command (0 = off)
 };
 
 void robot_begin();              // starts the control task; call after imu_begin, drive_begin, link_begin

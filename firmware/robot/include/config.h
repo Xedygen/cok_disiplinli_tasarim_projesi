@@ -70,6 +70,8 @@ constexpr float MOTOR_DEADBAND = 0.08f;                       // duty below whic
 constexpr float LOOP_HZ = 200.0f;
 constexpr float FILTER_ALPHA = 0.98f;                         // complementary filter, gyro weight
 constexpr float BALANCE_TRIM_DEG = -2.7f;                      // upright angle offset (model CoM lean), tune on robot
+constexpr float AUTO_TRIM_RATE = 2.0f;       // deg/s of trim per unit of held motor command while balancing; 0 = off
+constexpr float AUTO_TRIM_RANGE_DEG = 6.0f;  // auto-trim stays within BALANCE_TRIM_DEG +- this
 constexpr float FAULT_TILT_DEG = 40.0f;                       // cut motors past this
 constexpr float ARM_TILT_DEG = 3.0f;                          // start balancing once held this upright...
 constexpr float ARM_HOLD_S = 0.5f;                            // ...for this long
