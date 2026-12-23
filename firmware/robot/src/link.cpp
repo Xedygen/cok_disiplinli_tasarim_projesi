@@ -54,10 +54,10 @@ bool link_begin() {
     if (!WiFi.softAPConfig(ap, ap, mask) || !WiFi.softAP(AP_SSID, AP_PASSWORD, WIFI_CHANNEL)) return false;
     esp_wifi_set_ps(WIFI_PS_NONE);
     WiFi.setTxPower(static_cast<wifi_power_t>(WIFI_TX_QDBM));   // smaller current spikes on the battery BEC; still covers a room
+    udp.begin(TELEMETRY_PORT);
+    cmd_udp.begin(CMD_PORT);   // before ESP-NOW: if that fails the dashboard must still reach the robot
     if (esp_now_init() != ESP_OK) return false;
     esp_now_register_recv_cb(on_recv);
-    udp.begin(TELEMETRY_PORT);
-    cmd_udp.begin(CMD_PORT);
     Serial.printf("link: SoftAP %s ch %u, AP MAC %s (put this in the glove)\n", AP_SSID, WIFI_CHANNEL,
                   WiFi.softAPmacAddress().c_str());
     return true;
