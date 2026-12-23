@@ -70,8 +70,6 @@ constexpr float MOTOR_DEADBAND = 0.08f;                       // duty below whic
 constexpr float LOOP_HZ = 200.0f;
 constexpr float FILTER_ALPHA = 0.98f;                         // complementary filter, gyro weight
 constexpr float BALANCE_TRIM_DEG = -2.7f;                      // upright angle offset (model CoM lean), tune on robot
-constexpr float AUTO_TRIM_RATE = 2.0f;       // deg/s of trim per unit of held motor command while balancing; 0 = off
-constexpr float AUTO_TRIM_RANGE_DEG = 6.0f;  // auto-trim stays within BALANCE_TRIM_DEG +- this
 constexpr float FAULT_TILT_DEG = 40.0f;                       // cut motors past this
 constexpr float ARM_TILT_DEG = 3.0f;                          // start balancing once held this upright...
 constexpr float ARM_HOLD_S = 0.5f;                            // ...for this long
@@ -113,7 +111,7 @@ constexpr int DOCK_DEBOUNCE_LOOPS = 3;                        // detect pad must
 constexpr float DOCK_IDLE_CONTACT_S = 1.0f;                   // powered up resting on the dock -> DOCKED
 
 // ---- links ----
-constexpr int8_t WIFI_TX_QDBM = 60;   // 15 dBm (0.25 dBm units): last level proven on battery; 19.5 dBm stopped battery boots (5 V BEC current spike)
+constexpr int8_t WIFI_TX_QDBM = 60;   // 15 dBm (8.5 was too weak to join) (0.25 dBm units); default 19.5 dBm spikes can brown out a weak 5 V BEC
 constexpr uint8_t WIFI_CHANNEL = 1;                           // ESP-NOW and SoftAP share it (D3)
 constexpr uint16_t TELEMETRY_PORT = 4210;                     // UDP broadcast to 192.168.4.255 (L2)
 constexpr uint32_t TELEMETRY_MS = 200;

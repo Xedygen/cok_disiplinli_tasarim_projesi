@@ -32,7 +32,7 @@ uint32_t bench_until = 0;
 bool cal_req = false;
 Tuning tune = {ANGLE_KP,         ANGLE_KI,     ANGLE_KD,       SPEED_KP,    SPEED_KI,
                BALANCE_TRIM_DEG, MAX_LEAN_DEG, MOTOR_DEADBAND, MOTOR_V_MAX, YAW_RATE_KP, FILTER_ALPHA,
-               MOTOR_KE,         MOTOR_R_OHM,  EMF_DIODE_V,    0,           AUTO_TRIM_RATE};
+               MOTOR_KE,         MOTOR_R_OHM,  EMF_DIODE_V,    0};
 
 struct Sensors {
     ImuSample imu;      // last good sample
@@ -63,9 +63,7 @@ int search_side = 1;
 uint32_t late_loops = 0;
 
 // Speed is measured (encoders, or back-EMF with the loop switched on): close the speed loop and track x.
-// vloop 1 closes the speed loop on s.v: back-EMF speed if fitted, else the motor-command estimate (stops slow runaways,
-// but a stalled wheel reads as moving). ponytail: command estimate is open-loop; back-EMF or encoders measure it.
-bool v_measured() { return ENCODERS_FITTED || tn.vloop > 0.5f; }
+bool v_measured() { return ENCODERS_FITTED || (EMF_FITTED && tn.vloop > 0.5f); }
 
 bool is_active(Mode m) { return m == MODE_BALANCING || m == MODE_MANUAL || m == MODE_DOCKING; }
 
@@ -238,15 +236,6 @@ void balance(const Sensors &s, float dt) {
     float u = angle_pid.update(s.tilt - lean_sp, s.imu.pitch_dps, dt);
     float turn = TURN_ENABLED ? tn.yaw_kp * (tgt.yaw_sp - s.imu.yaw_dps) : 0.0f;
     drive_set(clampf(u - turn, -1, 1), clampf(u + turn, -1, 1), s.vbat_fast);
-
-    // Auto-trim: standing still, a held push one way means trim sits off the real centre of mass (a forward push keeps
-    // the robot leaning forward of balance), so move trim against it. Skips moves, falls and saturation.
-    if (tn.atrim > 0 && mode == MODE_BALANCING && tgt.v_sp == 0 && fabsf(s.tilt) < 5 && fabsf(u) < 0.9f) {
-        portENTER_CRITICAL(&mux);
-        tune.trim = clampf(tune.trim - tn.atrim * u * dt, BALANCE_TRIM_DEG - AUTO_TRIM_RANGE_DEG,
-                           BALANCE_TRIM_DEG + AUTO_TRIM_RANGE_DEG);
-        portEXIT_CRITICAL(&mux);
-    }
 }
 
 void bench_step(const Sensors &s) {
