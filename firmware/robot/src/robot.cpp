@@ -234,7 +234,7 @@ void balance(const Sensors &s, float dt) {
     float lean_sp = v_measured() ? speed_pid.update(tgt.v_sp - s.v, 0, dt) : tgt.v_sp * LEAN_PER_MPS;
     lean_sp = clampf(lean_sp, -tn.max_lean, tn.max_lean) + tgt.lean_extra;
     float u = angle_pid.update(s.tilt - lean_sp, s.imu.pitch_dps, dt);
-    float turn = tn.yaw_kp * (tgt.yaw_sp - s.imu.yaw_dps);
+    float turn = TURN_ENABLED ? tn.yaw_kp * (tgt.yaw_sp - s.imu.yaw_dps) : 0.0f;
     drive_set(clampf(u - turn, -1, 1), clampf(u + turn, -1, 1), s.vbat_fast);
 }
 

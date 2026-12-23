@@ -85,6 +85,7 @@ constexpr float SPEED_KP = 6.0f, SPEED_KI = 2.0f, MAX_LEAN_DEG = 8.0f;
 constexpr float POS_KP = 1.2f, MAX_SPEED_MPS = 0.25f;
 // Heading: heading error -> yaw rate setpoint -> differential duty
 constexpr float HEADING_KP = 3.0f, MAX_YAW_DPS = 90.0f, YAW_RATE_KP = 0.004f;
+constexpr bool TURN_ENABLED = false;   // off: both wheels get the same command, balance only fore/aft
 
 // ---- motion commands (L1, R-B-3) ----
 constexpr float STEP_M = 0.5f;
