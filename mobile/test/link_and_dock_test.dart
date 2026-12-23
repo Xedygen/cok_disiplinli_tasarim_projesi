@@ -9,6 +9,8 @@ import 'package:cdtp_monitor/telemetry.dart';
 import 'package:cdtp_monitor/tracking.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'tracking_test.dart' show camera, flatAt, markerAt, startedRun;
+
 final t0 = DateTime(2026, 11, 20, 12);
 DateTime at(double s) => t0.add(Duration(milliseconds: (s * 1000).round()));
 
@@ -28,17 +30,6 @@ Telemetry tel(
   lastCmd: 0,
   receivedAt: at(s),
 );
-
-/// Axis-aligned square marker in image pixels.
-Corners sq(double cx, double cy, double side) {
-  final h = side / 2;
-  return [
-    Pt(cx - h, cy - h),
-    Pt(cx + h, cy - h),
-    Pt(cx + h, cy + h),
-    Pt(cx - h, cy + h),
-  ];
-}
 
 void main() {
   group('UDP datagram', () {
@@ -135,28 +126,23 @@ void main() {
   });
 
   group('station marker', () {
-    test('near when centres are within 3 station sides', () {
-      final station = sq(500, 500, 40);
-      expect(nearStation(sq(560, 500, 40), station), isTrue); // 1.5 sides
-      expect(nearStation(sq(500, 619, 40), station), isTrue); // 2.98 sides
-      expect(nearStation(sq(500, 621, 40), station), isFalse);
-      expect(nearStation(sq(700, 700, 40), station), isFalse);
-    });
-
-    test('rule scales with distance to the camera', () {
-      // Camera twice as far away: everything half the size, same verdict.
-      expect(nearStation(sq(530, 500, 20), sq(500, 500, 20)), isTrue);
-      expect(nearStation(sq(570, 500, 20), sq(500, 500, 20)), isFalse);
+    test('near when marker centres are within 30 cm', () {
+      const station = V3(0, 0, 1);
+      expect(nearStation(const V3(0.2, 0.2, 1), station), isTrue); // 28 cm
+      expect(nearStation(const V3(0.25, 0.2, 1), station), isFalse); // 32 cm
+      expect(nearStation(const V3(0, 0.1, 1.27), station), isTrue); // 29 cm
     });
 
     test('CameraRun.atStation: null unseen, needs a recent sighting', () {
       Duration ms(int v) => Duration(milliseconds: v);
-      final run = CameraRun();
-      run.add(ms(0), robot: sq(100, 100, 40));
+      const st = Pt(-0.6, 1.25);
+      final station = flatAt(st, z: 0.12);
+      final run = CameraRun(camera: camera.model);
+      run.add(ms(0), robot: markerAt(const Pt(0, 0), 0));
       expect(run.atStation(), isNull);
-      run.add(ms(100), robot: sq(100, 100, 40), station: sq(400, 400, 40));
+      run.add(ms(100), robot: markerAt(const Pt(0, 0), 0), station: station);
       expect(run.atStation(), isFalse);
-      run.add(ms(200), robot: sq(410, 400, 40), station: sq(400, 400, 40));
+      run.add(ms(200), robot: markerAt(st - const Pt(0, 0.15), 0), station: station);
       expect(run.atStation(), isTrue);
       run.add(ms(900)); // nothing detected, still within 1 s
       expect(run.atStation(), isTrue);
@@ -255,17 +241,13 @@ void main() {
     });
 
     test('final position comes from the camera summary', () {
-      final run = CameraRun();
-      // Robot drives 1 m straight ahead along the image's -y (top of image).
-      Corners marker(double y) => sq(500, 500 - y * 400, 40);
-      for (var i = 0; i < 5; i++) {
-        run.add(Duration(milliseconds: i * 100), robot: marker(0));
-      }
-      run.add(const Duration(milliseconds: 600), robot: marker(0));
-      run.add(const Duration(seconds: 3), robot: marker(1));
+      final run = startedRun();
+      // Robot drives 1 m straight ahead, then stops.
+      run.add(const Duration(milliseconds: 600), robot: markerAt(const Pt(0, 0), 0));
+      run.add(const Duration(seconds: 3), robot: markerAt(const Pt(0, 1), 0));
       final s = run.track.summary()!;
-      expect(s.forwardM, closeTo(1, 1e-6));
-      expect(s.rightM, closeTo(0, 1e-6));
+      expect(s.forwardM, closeTo(1, 1e-3));
+      expect(s.rightM, closeTo(0, 1e-3));
       expect(s.direction, Direction.forward);
     });
   });

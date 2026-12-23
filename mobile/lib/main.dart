@@ -141,7 +141,7 @@ class _MonitorPageState extends State<MonitorPage> {
   String get _motionText {
     final run = _run;
     if (run == null) return _markerVisible ? 'ready' : 'no marker';
-    if (!run.calibrated) return 'calibrating';
+    if (!run.calibrated) return 'calibrating: keep the robot still, front to the camera';
     final m = run.track.live(tiltDeg: _last?.tiltDeg);
     return m.direction == null
         ? m.state.name
@@ -183,6 +183,12 @@ class _MonitorPageState extends State<MonitorPage> {
   Future<void> _startTest() async {
     final cam = _cam;
     if (cam == null) return;
+    // Phone must be still on its stand: "up" is read once, here.
+    final model = await cam.cameraModel();
+    if (model == null) {
+      setState(() => _error = 'No gravity reading from the phone; try again');
+      return;
+    }
     try {
       await cam.startRecording();
     } on CameraException catch (e) {
@@ -194,7 +200,7 @@ class _MonitorPageState extends State<MonitorPage> {
       _verdict = null;
       _hash = null;
       _error = null;
-      _run = CameraRun(startT: cam.now);
+      _run = CameraRun(camera: model, startT: cam.now);
       _runStart = DateTime.now();
     });
   }

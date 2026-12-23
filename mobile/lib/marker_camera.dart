@@ -3,9 +3,11 @@
 
 import 'dart:async';
 import 'dart:ffi';
+import 'dart:math';
 
 import 'package:camera/camera.dart';
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart';
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 
 import 'tracking.dart';
@@ -27,6 +29,14 @@ class MarkerCamera {
   final _out = StreamController<Detection>.broadcast();
   final _clock = Stopwatch()..start();
   bool _busy = false;
+  int? _frameW, _frameH;
+
+  /// "cdtp/camera" in MainActivity.kt: lens data and the gravity sensor.
+  static const _phone = MethodChannel('cdtp/camera');
+
+  /// True when the focal length came from the phone, false when it is the
+  /// fallback guess (70° across the image's long side).
+  bool? focalFromPhone;
 
   MarkerCamera._(this.controller);
 
@@ -43,7 +53,7 @@ class MarkerCamera {
     );
     final c = CameraController(
       back,
-      // 1080p: the 4.5 cm box marker is read reliably only up to ~1.5 m at 720p.
+      // 1080p: all markers are 4.5 cm; at 720p they are too few pixels beyond ~1 m.
       ResolutionPreset.veryHigh,
       enableAudio: false,
       imageFormatGroup: ImageFormatGroup.yuv420,
@@ -55,6 +65,42 @@ class MarkerCamera {
   }
 
   Stream<Detection> get detections => _out.stream;
+
+  /// Focal length and "up" for the tracker; null until a frame has arrived
+  /// or when the phone gives no gravity reading.
+  Future<CameraModel?> cameraModel() async {
+    final w = _frameW, h = _frameH;
+    if (w == null || h == null) return null;
+    final long = max(w, h).toDouble();
+    var f = long / (2 * tan(35 * pi / 180));
+    focalFromPhone = false;
+    try {
+      final m = await _phone.invokeMapMethod<String, double>('intrinsics');
+      final mm = m?['focalMm'];
+      final sw = m?['sensorWidthMm'], sh = m?['sensorHeightMm'];
+      if (mm != null && sw != null && sh != null && mm > 0 && sw > 0) {
+        f = mm / max(sw, sh) * long; // frames span the sensor's long side
+        focalFromPhone = true;
+      }
+    } on PlatformException {
+      // keep the fallback
+    } on MissingPluginException {
+      // keep the fallback
+    }
+    try {
+      final g = await _phone.invokeListMethod<double>('gravity');
+      if (g == null || g.length < 3) return null;
+      return CameraModel.fromSensors(
+        Intrinsics(f, w / 2, h / 2),
+        g,
+        controller.description.sensorOrientation,
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
 
   /// Elapsed time on the same clock the detections use.
   Duration get now => _clock.elapsed;
@@ -74,6 +120,8 @@ class MarkerCamera {
   void _onFrame(CameraImage img) {
     if (_busy) return;
     _busy = true;
+    _frameW = img.width;
+    _frameH = img.height;
     final t = _clock.elapsed;
     _detect(img)
         .then((d) {

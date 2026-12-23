@@ -7,7 +7,7 @@ import 'package:cdtp_monitor/telemetry.dart';
 import 'package:cdtp_monitor/tracking.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'tracking_test.dart' show markerAt, ms;
+import 'tracking_test.dart' show camera, flatAt, markerAt, ms;
 
 /// One leg of a scripted run: move to [to] with [heading] over [s] seconds.
 typedef Leg = ({double s, Pt to, double heading, bool box, bool station});
@@ -19,7 +19,7 @@ const stationAt = Pt(-0.6, 1.25);
 
 /// Feeds 10 frames/s into a CameraRun started at t = 0.
 CameraRun play(List<Leg> legs) {
-  final run = CameraRun(startT: Duration.zero);
+  final run = CameraRun(camera: camera.model, startT: Duration.zero);
   var p = const Pt(0, 0);
   var h = 0.0;
   var t = 0;
@@ -33,8 +33,8 @@ CameraRun play(List<Leg> legs) {
       run.add(
         ms(t),
         robot: markerAt(q, a),
-        box: l.box ? markerAt(q + Pt(-sin(a), cos(a)) * 0.05, a) : null,
-        station: l.station ? markerAt(stationAt, 0) : null,
+        box: l.box ? flatAt(q + Pt(sin(a), -cos(a)) * 0.05, z: 0.30) : null,
+        station: l.station ? flatAt(stationAt, z: 0.12) : null,
       );
     }
     p = l.to;
@@ -117,7 +117,7 @@ void main() {
         run.add(
           ms(12300 + k * 100),
           robot: markerAt(target, pi / 2),
-          box: markerAt(target + const Pt(0.6, 0), pi / 2),
+          box: flatAt(target + const Pt(0.6, 0), z: 0.05),
         );
       }
       expect(check(run.integratedSteps(), 'target wait').passed, isFalse);

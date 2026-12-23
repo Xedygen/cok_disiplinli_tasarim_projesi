@@ -113,26 +113,38 @@ Version: 0.3. Written by `mobile/` (`lib/main.dart`, `lib/evaluation.dart`), one
 
 ## L5: Camera markers (robot/box/station → phone)
 
-Version: 0.2 · Printable files in [markers/](markers/)
+Version: 0.3 · Printable files in [markers/](markers/)
 
 | Marker | Dictionary | Id | Black square side | Placement |
 |--------|------------|----|-------------------|-----------|
-| Robot  | ArUco 4x4_50 | 0 | **10 cm** | flat on top of the robot, facing up; marker "up" edge points to the robot's front |
-| Box    | ArUco 4x4_50 | 1 | **4.5 cm** | on the medication box lid, facing up; must not cover any part of the robot marker |
-| Station | ArUco 4x4_50 | 2 | 10 cm | flat on top of the charging station, facing up, fully in the camera view (R-D-6) |
+| Robot  | ArUco 4x4_50 | 0 | **4.5 cm** | on the robot's **front face**, vertical, flat (not bent), "TOP" edge up |
+| Box    | ArUco 4x4_50 | 1 | **4.5 cm** | on the medication box lid (box on top of the robot), facing up |
+| Station | ArUco 4x4_50 | 2 | **4.5 cm** | anywhere on the charging station the camera sees; when docked its centre must be within 30 cm of the robot marker's centre (R-D-6) |
+
+How the app measures (`lib/tracking.dart`): the phone's gravity sensor gives "up" and the camera's lens data the focal
+length. At Start Test the robot stands still and the first frames fix the marker's start pose; after that every frame
+fits only heading and position to the marker's four corners. A vertical marker cannot be measured from its corners
+alone (floor and wall look the same), hence the sensor.
 
 Rules:
 
-- Print the robot and station markers at exactly 10 cm (the app's `markerSideM`); measure after printing. Matte paper, no glare.
-- The box marker is 4.5 cm so it fits the 95 x 50 mm lid. The app uses only its centre, so its size is not configured anywhere; at 1080p it is read reliably up to 2.5 m (synthetic-image test), at 720p only up to about 1.5 m.
-- Keep the white border around each marker; detection needs it.
-- The robot must stand still for the first second after Start Test: the app calibrates from those frames.
-- Start Test stays disabled until telemetry is arriving and the robot marker is in view. If the marker looks small
-  (side < 3.5 % of the image width, about 2 m away at 720p) the app warns: beyond 2 m the 1 m measurement came out
-  10-30 % short in synthetic-image tests.
+- All three markers are 4.5 cm. Print at exactly 4.5 cm (the app's `markerSideM`) and measure after printing: the app
+  takes its metric scale from the marker size. Matte paper, no glare. Keep the white border.
+- **Phone:** on a fixed stand, **higher than the robot and looking down at it** (at least ~20°), not level with it, and
+  **still when Start Test is pressed** ("up" is read then).
+- **The phone must see the marker's face for the whole run.** A marker seen more than ~70° from straight on is lost.
+  Place the phone per test: forward/backward 1 m: ahead of the robot, 1-1.5 m beyond the far end; left turn: front-left
+  of the robot (about 45° to its start heading); right turn: front-right; Integrated Task: front-left/right on the side
+  the robot turns to, so the front stays in view before and after the turn.
+- Phone within about 2 m of the robot. In synthetic-image tests (1080p, phone at 0.8 m height) the 1 m drive measured
+  0.98-1.02 m and 90° turns 89-92° up to 2.3 m. If the phone's focal length were 3 % off, distances would be ~3 % off;
+  angles are not affected. The app warns when the marker looks small (side < 1.5 % of the image width).
+- The robot must stand still, front to the camera, for the first second after Start Test: the app calibrates from
+  those frames. It keeps showing "calibrating" if the marker does not look vertical (e.g. on a tilted surface).
+- Positions are of the marker, not the wheel axle: an in-place turn shows as a small move (the marker swings on a
+  circle). Set `markerAheadOfAxleM` in `tracking.dart` to the measured axle-to-marker distance to remove it.
+- Start Test stays disabled until telemetry is arriving and the robot marker is in view.
+- Box on the robot = box marker centre within 30 cm of the robot marker centre.
 - Integrated Task: the target point must be more than 30 cm from the station marker, otherwise the wait at the target
   is taken for docking and not counted.
-- The phone must see the whole motion area from a fixed position (R-D-1).
-- The station marker must be visible while the robot is docked. The app counts the robot as at the station when the
-  marker centres are within 3 station-marker sides of each other in the image (about 30 cm), so the different heights of
-  the two markers do not matter.
+- The station marker must be visible while the robot is docked.

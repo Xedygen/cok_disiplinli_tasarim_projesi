@@ -1,12 +1,16 @@
 // Camera tracking math, R-D-5. Pure Dart: no camera, no OpenCV, so it is testable.
 //
-// The robot marker lies flat on top of the robot (see docs/interfaces.md, L5).
-// Its four corners in the first frames, together with the known side length,
-// give a homography from image pixels to metres on the plane the marker moves
-// in. The robot stays upright, so that plane stays at the same height for the
-// whole run and the same homography measures every later position.
-// ponytail: one small marker extrapolated to ~1 m loses accuracy at the edges;
-// average more frames or use a larger marker if measured 1 m is off by >10 %.
+// The robot marker is vertical, on the robot's front face (docs/interfaces.md,
+// L5). Four corners of one small vertical marker cannot tell the floor from a
+// wall, so two facts come from the phone: "up" from its gravity sensor and
+// the camera's focal length. At Start Test the robot stands still; the
+// average of the first frames fixes the marker's start pose. Every later
+// frame fits only heading and position (4 unknowns) to the 8 corner
+// coordinates with "up" held fixed, so even a 4.5 cm marker gives a stable
+// heading. Positions are of the wheel axle on the floor, in the start pose's
+// frame: +y = the robot's start front, +x = its right.
+// Limits: the camera must look down at the robot (not level with it) and see
+// the marker's face; a marker seen nearly edge-on (> ~70°) is lost.
 
 import 'dart:math';
 
@@ -77,18 +81,6 @@ List<double> _solve(List<List<double>> m) {
 /// bottom-left. The marker's "up" edge points to the robot's front.
 typedef Corners = List<Pt>;
 
-/// Builds the image → plane homography from one detection of the robot
-/// marker. Plane origin is the marker centre at that moment, +y = robot front.
-Homography calibrate(Corners px, double sideM) {
-  final s = sideM / 2;
-  return Homography.fromPoints(px, [
-    Pt(-s, s),
-    Pt(s, s),
-    Pt(s, -s),
-    Pt(-s, -s),
-  ]);
-}
-
 class Pose {
   final Duration t;
   final Pt p; // metres in the calibration plane
@@ -96,12 +88,267 @@ class Pose {
   const Pose(this.t, this.p, this.headingRad);
 }
 
-Pose poseOf(Duration t, Corners px, Homography h) {
-  final c = px.map(h.apply).toList();
-  final centre = (c[0] + c[1] + c[2] + c[3]) * 0.25;
-  final front = (c[0] + c[1]) * 0.5 - (c[3] + c[2]) * 0.5;
-  // atan2 from +y: zero when facing the start direction, CCW (left) positive.
-  return Pose(t, centre, atan2(-front.x, front.y));
+class V3 {
+  final double x, y, z;
+  const V3(this.x, this.y, this.z);
+  V3 operator +(V3 o) => V3(x + o.x, y + o.y, z + o.z);
+  V3 operator -(V3 o) => V3(x - o.x, y - o.y, z - o.z);
+  V3 operator *(double k) => V3(x * k, y * k, z * k);
+  V3 operator -() => V3(-x, -y, -z);
+  double dot(V3 o) => x * o.x + y * o.y + z * o.z;
+  V3 cross(V3 o) => V3(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x);
+  double get len => sqrt(dot(this));
+  V3 get unit => this * (1 / len);
+}
+
+/// Rotation matrix stored as its three columns.
+class M3 {
+  final V3 c0, c1, c2;
+  const M3(this.c0, this.c1, this.c2);
+  V3 apply(V3 v) => c0 * v.x + c1 * v.y + c2 * v.z;
+  M3 mul(M3 o) => M3(apply(o.c0), apply(o.c1), apply(o.c2));
+}
+
+/// Rotation by [angle] (right hand) about the unit vector [axis].
+M3 axisAngle(V3 axis, double angle) {
+  final c = cos(angle), s = sin(angle);
+  V3 rot(V3 v) => v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1 - c));
+  return M3(rot(const V3(1, 0, 0)), rot(const V3(0, 1, 0)), rot(const V3(0, 0, 1)));
+}
+
+/// Pinhole camera of the analysed frames (raw sensor image, x right, y down,
+/// z forward).
+class Intrinsics {
+  final double f, cx, cy; // pixels
+  const Intrinsics(this.f, this.cx, this.cy);
+  Pt project(V3 p) => Pt(cx + f * p.x / p.z, cy + f * p.y / p.z);
+}
+
+/// Gravity "up" in camera coordinates from an accelerometer reading in
+/// Android device coordinates (x right, y up, z out of the screen, phone at
+/// rest) and the back camera's sensor orientation (0/90/180/270: how far the
+/// raw image must turn clockwise to stand upright on the phone).
+V3 upInCamera(List<double> accel, int sensorOrientation) {
+  final x = accel[0], y = accel[1], z = accel[2];
+  final V3 v = switch (((sensorOrientation % 360) + 360) % 360) {
+    0 => V3(x, -y, -z),
+    180 => V3(-x, y, -z),
+    270 => V3(y, x, -z),
+    _ => V3(-y, -x, -z),
+  };
+  return v.unit;
+}
+
+/// What the tracker needs from the phone: focal length and "up".
+class CameraModel {
+  final Intrinsics k;
+
+  /// "Up" candidates, the one from the declared sensor orientation first.
+  /// The others are a fallback if a phone reports its orientation wrongly.
+  final List<V3> ups;
+
+  const CameraModel(this.k, this.ups);
+
+  factory CameraModel.fromSensors(
+    Intrinsics k,
+    List<double> accel,
+    int sensorOrientation,
+  ) => CameraModel(k, [
+    for (final o in [0, 90, 180, 270])
+      upInCamera(accel, sensorOrientation + o),
+  ]);
+}
+
+/// Marker corners (ArUco order) in the marker's own frame: x right, y up,
+/// z out of the printed face.
+List<V3> _square(double side) {
+  final s = side / 2;
+  return [V3(-s, s, 0), V3(s, s, 0), V3(s, -s, 0), V3(-s, -s, 0)];
+}
+
+List<Pt> projectMarker(M3 r, V3 t, double side, Intrinsics k) => [
+  for (final p in _square(side)) k.project(r.apply(p) + t),
+];
+
+/// Marker centre in camera coordinates from its corners alone (homography
+/// decomposition). The centre is reliable; the orientation of a small marker
+/// is not, so it is not returned.
+V3? markerCentre(Corners px, double side, Intrinsics k) {
+  final s = side / 2;
+  final Homography h;
+  try {
+    h = Homography.fromPoints(
+      [Pt(-s, s), Pt(s, s), Pt(s, -s), Pt(-s, -s)],
+      [for (final p in px) Pt((p.x - k.cx) / k.f, (p.y - k.cy) / k.f)],
+    );
+  } on ArgumentError {
+    return null;
+  }
+  final m = h.h;
+  final h1 = V3(m[0], m[3], m[6]), h2 = V3(m[1], m[4], m[7]);
+  final t = V3(m[2], m[5], m[8]) * (2 / (h1.len + h2.len));
+  return t.z < 0 ? -t : t;
+}
+
+class _Fit {
+  final double psi;
+  final V3 t;
+  final double err; // sum of squared pixel residuals
+  const _Fit(this.psi, this.t, this.err);
+  double get rmsPx => sqrt(err / 8);
+}
+
+/// Levenberg-Marquardt fit of heading [psi] about [up] and position [t] of a
+/// marker whose start orientation is [base].
+_Fit _fit(Corners px, double side, Intrinsics k, M3 base, V3 up, double psi, V3 t) {
+  List<double>? res(List<double> x) {
+    if (x[3] <= 0) return null; // behind the camera
+    final pts = projectMarker(axisAngle(up, x[0]).mul(base), V3(x[1], x[2], x[3]), side, k);
+    return [
+      for (var i = 0; i < 4; i++) ...[pts[i].x - px[i].x, pts[i].y - px[i].y],
+    ];
+  }
+
+  double sq(List<double> r) => r.fold(0.0, (a, v) => a + v * v);
+  var x = [psi, t.x, t.y, t.z];
+  var r = res(x);
+  if (r == null) return _Fit(psi, t, double.infinity);
+  var e = sq(r);
+  var lambda = 1e-3;
+  for (var it = 0; it < 30; it++) {
+    const step = 1e-7;
+    final jac = [
+      for (var j = 0; j < 4; j++)
+        (() {
+          final xp = [...x]..[j] += step;
+          final rp = res(xp) ?? r!;
+          return [for (var i = 0; i < 8; i++) (rp[i] - r![i]) / step];
+        })(),
+    ];
+    final jtj = [
+      for (var a = 0; a < 4; a++)
+        [for (var b = 0; b < 4; b++) _dot(jac[a], jac[b])],
+    ];
+    final g = [for (var a = 0; a < 4; a++) -_dot(jac[a], r!)];
+    var improved = false;
+    while (lambda < 1e8) {
+      final m = [
+        for (var a = 0; a < 4; a++)
+          [
+            for (var b = 0; b < 4; b++) jtj[a][b] * (a == b ? 1 + lambda : 1),
+            g[a],
+          ],
+      ];
+      List<double> dx;
+      try {
+        dx = _solve(m);
+      } on ArgumentError {
+        lambda *= 10;
+        continue;
+      }
+      final xn = [for (var a = 0; a < 4; a++) x[a] + dx[a]];
+      final rn = res(xn);
+      if (rn != null && sq(rn) < e) {
+        final done = dx.every((d) => d.abs() < 1e-10);
+        x = xn;
+        r = rn;
+        e = sq(rn);
+        lambda = max(lambda / 10, 1e-9);
+        improved = !done;
+        break;
+      }
+      lambda *= 10;
+    }
+    if (!improved) break;
+  }
+  return _Fit(x[0], V3(x[1], x[2], x[3]), e);
+}
+
+double _dot(List<double> a, List<double> b) {
+  var s = 0.0;
+  for (var i = 0; i < a.length; i++) {
+    s += a[i] * b[i];
+  }
+  return s;
+}
+
+/// Start pose of the robot marker: its orientation (x right, y = up,
+/// z = robot front) and centre, in camera coordinates.
+class MarkerFrame {
+  final M3 base;
+  final V3 t0;
+  final double rmsPx;
+  const MarkerFrame(this.base, this.t0, this.rmsPx);
+  V3 get up => base.c1;
+
+  /// Robot front (horizontal) after turning [psi] left from the start.
+  V3 front(double psi) => axisAngle(up, psi).apply(base.c2);
+}
+
+/// Finds the start pose of a vertical marker from (averaged) corners, given
+/// "up". Tries headings across ±80° from facing the camera, keeps the best.
+MarkerFrame? calibrateFront(Corners px, double side, Intrinsics k, V3 up) {
+  final c = markerCentre(px, side, k);
+  if (c == null) return null;
+  final toward = -c; // marker → camera
+  final z = toward - up * toward.dot(up);
+  if (z.len < 1e-9) return null; // camera straight above: no front to see
+  final front = z.unit;
+  final base = M3(up.cross(front), up, front);
+  _Fit? best;
+  for (var d = -80; d <= 80; d += 20) {
+    final f = _fit(px, side, k, base, up, d * pi / 180, c);
+    if (best == null || f.err < best.err) best = f;
+  }
+  return MarkerFrame(axisAngle(up, best!.psi).mul(base), best.t, best.rmsPx);
+}
+
+/// Wheel axle sits this far behind the marker's face (measure on the robot).
+/// Zero tracks the marker itself; then an in-place turn shows as a small move.
+const markerAheadOfAxleM = 0.0;
+
+/// Frames whose corners the fitted pose misses by more than this are a bad
+/// detection (glare, motion blur) and are skipped.
+const maxFitRmsPx = 3.0;
+
+/// Pose of the robot from each robot-marker detection after calibration.
+class FrontTracker {
+  final MarkerFrame frame;
+  final double side;
+  final Intrinsics k;
+  double? _psi;
+  V3? _t;
+  Duration? _lastT;
+
+  FrontTracker(this.frame, this.side, this.k);
+
+  V3 _axle(double psi, V3 t) => t - frame.front(psi) * markerAheadOfAxleM;
+
+  /// Null when the detection does not fit a vertical marker.
+  ({Pose pose, V3 centre})? add(Duration t, Corners px) {
+    final last = _lastT;
+    final recent = last != null && t - last <= const Duration(milliseconds: 700);
+    final seeds = recent
+        ? [_psi!, _psi! + 0.6, _psi! - 0.6]
+        : [for (var d = -180; d < 180; d += 30) (_psi ?? 0) + d * pi / 180];
+    final tSeed = recent ? _t! : (markerCentre(px, side, k) ?? frame.t0);
+    _Fit? best;
+    for (final s in seeds) {
+      final f = _fit(px, side, k, frame.base, frame.up, s, tSeed);
+      if (best == null || f.err < best.err) best = f;
+    }
+    if (best == null || best.rmsPx > maxFitRmsPx) return null;
+    _psi = best.psi;
+    _t = best.t;
+    _lastT = t;
+    final f0 = frame.front(0);
+    final right = f0.cross(frame.up);
+    final d = _axle(best.psi, best.t) - _axle(0, frame.t0);
+    return (
+      pose: Pose(t, Pt(d.dot(right), d.dot(f0)), best.psi),
+      centre: best.t,
+    );
+  }
 }
 
 enum MotionState { staticBalance, moving, turning, recovery }
@@ -232,23 +479,17 @@ double _wrap(double a) {
 const robotMarkerId = 0;
 const boxMarkerId = 1;
 const stationMarkerId = 2;
-const markerSideM = 0.10;
+const markerSideM = 0.045;
 
 /// Robot marker side / image long side below which the phone is too far.
-/// At 720p a 10 cm marker is this small at about 2 m; beyond that the 1 m
-/// measurement came out 10-30 % short in synthetic-image tests.
-const minMarkerScale = 0.035;
+/// At 1080p a 4.5 cm marker is this small at about 2.3 m (~29 px). In
+/// synthetic-image tests the 1 m drive was measured within 2 % from there.
+const minMarkerScale = 0.015;
 
-/// R-D-6: robot marker within [maxSides] station-marker sides of the station
-/// marker in the image (both 10 cm, so 3 sides ≈ 30 cm). Pixel ratio, so it
-/// needs no calibration and works even if the station is off the robot's plane.
-bool nearStation(Corners robot, Corners station, {double maxSides = 3}) {
-  Pt centre(Corners c) => (c[0] + c[1] + c[2] + c[3]) * 0.25;
-  final side =
-      ((station[1] - station[0]).len + (station[2] - station[3]).len) / 2;
-  if (side <= 0) return false;
-  return (centre(robot) - centre(station)).len / side <= maxSides;
-}
+/// R-D-6 "at the station": robot and station marker centres this close.
+const nearStationM = 0.30;
+
+bool nearStation(V3 robot, V3 station) => (robot - station).len <= nearStationM;
 
 const _calibrationFrames = 5;
 // A balancing robot sways a few cm while "still"; anything beyond this is motion.
@@ -261,15 +502,20 @@ bool _differs(Pose a, Pose b) =>
 
 double _s(Duration d) => d.inMicroseconds / 1e6;
 const _boxRecent = Duration(seconds: 1);
-const _boxMaxOffsetM = 0.25;
+const _boxMaxOffsetM = 0.30;
+// Poses within this window are averaged: per-frame jitter is 1-3 cm.
+const _smoothWindow = Duration(milliseconds: 250);
 
 /// One test run's camera state: calibrates on the first few robot-marker
 /// detections (robot is stationary at Start Test), then tracks.
 class CameraRun {
   final double sideM;
+  final CameraModel camera;
   final List<Corners> _calib = [];
-  Homography? homography;
+  MarkerFrame? frame;
+  FrontTracker? _tracker;
   final Track track = Track();
+  final List<Pose> _recent = [];
   Duration? _lastBoxNearRobot, _lastAtStation;
   bool _stationSeen = false;
   Duration _now = Duration.zero;
@@ -282,35 +528,72 @@ class CameraRun {
   final List<bool?> _boxAt = [];
   final List<bool> _stationAt = [];
 
-  CameraRun({this.sideM = markerSideM, this.startT});
+  CameraRun({required this.camera, this.sideM = markerSideM, this.startT});
 
-  bool get calibrated => homography != null;
+  bool get calibrated => frame != null;
 
   void add(Duration t, {Corners? robot, Corners? box, Corners? station}) {
     _now = t;
-    if (station != null) _stationSeen = true;
-    if (robot != null && station != null && nearStation(robot, station)) {
-      _lastAtStation = t;
+    final k = camera.k;
+    final robotC = robot == null ? null : markerCentre(robot, sideM, k);
+    var atStationNow = false;
+    if (station != null) {
+      _stationSeen = true;
+      final s = markerCentre(station, sideM, k);
+      atStationNow = robotC != null && s != null && nearStation(robotC, s);
+      if (atStationNow) _lastAtStation = t;
     }
     if (robot == null) return;
-    final h = homography;
-    if (h == null) {
+    final tracker = _tracker;
+    if (tracker == null) {
       _calib.add(robot);
       if (_calib.length == _calibrationFrames) {
-        homography = calibrate(_average(_calib), sideM);
+        final f = _calibrate(_average(_calib));
+        if (f == null) {
+          _calib.clear();
+        } else {
+          frame = f;
+          _tracker = FrontTracker(f, sideM, k);
+        }
       }
       return;
     }
-    final pose = poseOf(t, robot, h);
-    track.add(pose);
+    final r = tracker.add(t, robot);
+    if (r == null) return;
+    track.add(_smooth(r.pose));
     bool? boxNear;
     if (box != null) {
-      final b = poseOf(t, box, h);
-      boxNear = (b.p - pose.p).len <= _boxMaxOffsetM;
+      final b = markerCentre(box, sideM, k);
+      boxNear = b != null && (b - r.centre).len <= _boxMaxOffsetM;
       if (boxNear) _lastBoxNearRobot = t;
     }
     _boxAt.add(boxNear);
-    _stationAt.add(station != null && nearStation(robot, station));
+    _stationAt.add(atStationNow);
+  }
+
+  /// Declared sensor orientation first; the others only if it does not fit.
+  MarkerFrame? _calibrate(Corners px) {
+    MarkerFrame? best;
+    for (final (i, up) in camera.ups.indexed) {
+      final f = calibrateFront(px, sideM, camera.k, up);
+      if (f == null) continue;
+      if (i == 0 && f.rmsPx <= maxFitRmsPx / 2) return f;
+      if (best == null || f.rmsPx < best.rmsPx) best = f;
+    }
+    return best == null || best.rmsPx > maxFitRmsPx ? null : best;
+  }
+
+  Pose _smooth(Pose p) {
+    _recent
+      ..add(p)
+      ..removeWhere((q) => p.t - q.t > _smoothWindow);
+    var c = const Pt(0, 0);
+    var dh = 0.0;
+    for (final q in _recent) {
+      c = c + q.p * (1 / _recent.length);
+      dh += _wrap(q.headingRad - p.headingRad) / _recent.length;
+    }
+    return Pose(p.t, c, p.headingRad + dh);
   }
 
   /// Camera time of the first pose at or after [from] that has moved away

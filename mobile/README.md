@@ -39,7 +39,7 @@ press Connect.
 |-----|------|-------|
 | R-D-1/2 | Connect, live charging/tilt/battery/mode at 5 Hz, link loss > 2 s flagged live and logged in the report | done; UDP path tested on host only, **check on a real phone** |
 | R-D-3/4 | Task select, Start Test timestamp, timer, recording | done |
-| R-D-5 | Camera tracking: position, motion state, direction | done (ArUco, see L5); not yet tested with a printed marker |
+| R-D-5 | Camera tracking: position, motion state, direction | done (ArUco on the robot's front face + phone gravity, see L5); not yet tested with a printed marker |
 | R-D-6 | Docked judged from camera (robot next to station marker id 2) + docked tilt + charging + battery | done; tilt limit needs a real measurement |
 | R-D-7 | End Test button + auto-stop per task (30 s, robot stopped 3 s, charging started, 2 min limit) | done |
 | R-D-8 | Automatic pass/fail: duration ±2 s, distance 0.8-1.2 m, direction, final position, box on board | done |
@@ -53,7 +53,7 @@ press Connect.
 1. **Real link on a phone**: robot powered, phone on `CDTP-Robot`, Robot Wi-Fi source. Banner must show packets rising
    at ~5/s and no gaps. Turn the screen off for 10 s and back on: gaps are expected only while the app is paused.
 2. **Test tracking with printed markers**: `docs/markers/aruco4x4_id0_robot.png` (robot), `id1_box`, `id2_station`, each
-   printed at exactly 10 cm (box: 4.5 cm). Print-ready A4 pages: `docs/markers/aruco_markers_A4.pdf`.
+   all printed at exactly 4.5 cm. Print-ready A4 pages: `docs/markers/aruco_markers_A4.pdf`.
 3. **Measure the docked tilt**: dock the robot, read `Tilt` on the app, set `dockedTiltMaxDeg` to that + 5°.
 
 Note: `opencv_dart` is built from source with the ArUco module (see `hooks:` in `pubspec.yaml`). The first build after a
@@ -66,7 +66,9 @@ clean takes several minutes.
   check fails with "no new glove command seen".
 - **Integrated Task:** keep the target point more than 30 cm from the station marker. Stops next to the station count
   as docking, not as the target wait.
-- **Phone distance:** within 2 m of the robot's path. The app warns when the robot marker looks too small.
+- **Phone placement:** on a stand, higher than the robot and looking down, within about 2 m, still when Start Test is
+  pressed. The robot marker is on the robot's front face, so the phone must see the front for the whole run: ahead
+  for forward/backward, front-left for a left turn, front-right for a right turn (docs/interfaces.md, L5).
 
 ## Tamper evidence
 
@@ -87,9 +89,12 @@ the phone.
   back of more than 10 s is a robot reboot and is accepted, so the link recovers after a reset.
 - **Link gaps are measured on phone receive time**, the same clock as Start/End Test. Each gap over 2 s goes into the
   report as `{at_s, gap_s}`.
-- **Station rule in image pixels**: at the station = robot marker centre within 3 station-marker sides (about 30 cm) of
-  the station marker centre, seen within the last second. A pixel ratio needs no calibration and still works when the
-  station sits lower than the robot's marker plane.
+- **Vertical robot marker, 4-unknown fit**: the marker is on the robot's front face. Gravity ("up", accelerometer via
+  the `cdtp/camera` platform channel) and the lens focal length come from the phone; per frame the app fits only
+  heading and position. A full 6-unknown pose from one 4.5 cm marker flipped between two solutions in synthetic tests
+  (up to 50° wrong), this does not.
+- **Station rule in 3D**: at the station = robot and station marker centres within 30 cm, seen within the last second.
+  Works whichever way the station marker faces.
 - **Docked = at station AND |tilt at charging start| ≤ 20° AND battery not more than 3 % lower at the end than at
   docking.** 20° is a guess until measured. If the station marker is never seen, the check fails with "station marker
   not seen", never a silent pass.
