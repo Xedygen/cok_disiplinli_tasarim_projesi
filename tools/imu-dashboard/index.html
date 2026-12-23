@@ -12,7 +12,8 @@
          height:100vh; display:grid; grid-template-columns:260px 1fr 360px; gap:10px; padding:10px; }
   section { background:var(--panel); border-radius:8px; padding:10px; overflow:auto; min-height:0; }
   h2 { font-size:13px; margin:0 0 8px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
-  .kv { display:grid; grid-template-columns:1fr auto; gap:3px 8px; font-variant-numeric:tabular-nums; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:3px 18px; font-variant-numeric:tabular-nums; }
+  .kv span:nth-child(even) { font-family:ui-monospace,monospace; white-space:nowrap; }
   .kv span:nth-child(odd) { color:var(--dim); }
   .big { font-size:30px; font-weight:700; font-variant-numeric:tabular-nums; }
   #conn.off { color:var(--red); }
