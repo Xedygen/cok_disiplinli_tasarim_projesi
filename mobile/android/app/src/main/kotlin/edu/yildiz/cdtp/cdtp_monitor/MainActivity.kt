@@ -25,6 +25,8 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "acquire" -> { acquireWifi(); result.success(null) }
                     "release" -> { releaseWifi(); result.success(null) }
+                    // Link silent: drop the old network request and ask again, so a rejoined AP is bound.
+                    "rebind" -> { releaseWifi(); acquireWifi(); result.success(null) }
                     else -> result.notImplemented()
                 }
             } catch (e: Exception) {

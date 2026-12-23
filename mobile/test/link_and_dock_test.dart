@@ -125,6 +125,13 @@ void main() {
       expect(l.accept(tel(61, robotMs: 300)), isTrue);
       expect(l.last!.robotMs, 300);
     });
+
+    test('quick reboot (uptime < 10 s) is accepted after a silence', () {
+      final l = LinkMonitor()..accept(tel(10, robotMs: 8000));
+      expect(l.accept(tel(10.1, robotMs: 7900)), isFalse); // reordered
+      expect(l.accept(tel(14, robotMs: 1500)), isTrue); // rebooted, 4 s gap
+      expect(l.gaps, hasLength(1));
+    });
   });
 
   group('station marker', () {

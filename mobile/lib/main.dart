@@ -73,6 +73,7 @@ class _MonitorPageState extends State<MonitorPage> {
       _checkAutoStop();
     });
     _openCamera();
+    _connect(); // no button press needed; the link heals itself after this
   }
 
   Future<void> _openCamera() async {
@@ -457,6 +458,7 @@ class _LinkBanner extends StatelessWidget {
       if (link.gaps.isNotEmpty) '${link.gaps.length} gaps > 2 s',
       if (link.stale > 0) '${link.stale} stale',
       if (r is UdpRobot && r.badPackets > 0) '${r.badPackets} bad',
+      if (r is UdpRobot && r.reconnects > 0) '${r.reconnects} reconnects',
       if (r is UdpRobot && r.warning != null) r.warning!,
     ].join('  ·  ');
     return Card(

@@ -108,11 +108,12 @@ class LinkMonitor {
     final prev = last;
     if (prev != null) {
       final back = prev.robotMs - t.robotMs;
-      if (back >= 0 && back < rebootJumpMs) {
+      final gap = t.receivedAt.difference(prev.receivedAt);
+      // Older uptime after a silence is a quick reboot, not a reordered packet.
+      if (back >= 0 && back < rebootJumpMs && gap <= maxGap) {
         stale++;
         return false;
       }
-      final gap = t.receivedAt.difference(prev.receivedAt);
       if (gap > maxGap) gaps.add((at: prev.receivedAt, length: gap));
     }
     last = t;
