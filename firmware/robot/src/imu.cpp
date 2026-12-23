@@ -11,7 +11,7 @@ constexpr uint8_t ADDR = 0x68;
 constexpr uint8_t REG_PWR_MGMT_1 = 0x6B, REG_CONFIG = 0x1A, REG_GYRO_CONFIG = 0x1B, REG_ACCEL_CONFIG = 0x1C;
 constexpr uint8_t REG_ACCEL_XOUT_H = 0x3B, REG_WHO_AM_I = 0x75;
 constexpr float GYRO_LSB_PER_DPS = 65.5f;   // +-500 dps
-constexpr int CAL_SAMPLES = 500, CAL_TRIES = 3;
+constexpr int CAL_SAMPLES = 2000, CAL_TRIES = 3;    // ~5 s per try at ~2.5 ms a sample
 
 ComplementaryFilter filter(FILTER_ALPHA);
 float gyro_bias[3] = {0, 0, 0};

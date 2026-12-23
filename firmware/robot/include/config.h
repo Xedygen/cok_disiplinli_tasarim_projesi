@@ -45,6 +45,7 @@ constexpr float ENC_DIR_MIN_CMD = 0.05f;                      // tick sign only 
 // No encoders: wheel speed = lowpassed motor command x this. Calibrate: drive 1 m, scale by actual / reported distance.
 constexpr float WHEEL_MPS_AT_FULL_CMD = 0.65f;                 // TT 1:48 at MOTOR_V_MAX, ~190 rpm loaded
 constexpr float MOTOR_TAU_S = 0.1f;                            // motor + wheel spin-up time constant
+constexpr float LEAN_PER_MPS = 8.0f;                           // no encoders: speed setpoint -> lean, deg per m/s
 
 // ---- motors: 6 V TT motors on a 3S pack, so the duty is capped by measured battery voltage ----
 constexpr float MOTOR_V_MAX = 6.0f;                           // motor rating; 7.0 max if recovery lacks torque

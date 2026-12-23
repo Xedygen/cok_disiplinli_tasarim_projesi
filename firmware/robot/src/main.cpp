@@ -111,7 +111,7 @@ void setup() {
     if (!drive_begin()) problem("motor PWM setup, motors stay off");   // motors off before anything slow
     Serial.println("check: motor driver has no feedback; verify with `bench`, `motor l 20 500`, `enc`");
     Serial.println("check: dock pad is open when idle, not testable at boot (see `pins`)");
-    Serial.println("robot: keep still, calibrating gyro");
+    Serial.println("robot: motors off, keep still ~5 s, calibrating gyro");
     if (!imu_begin()) problem("MPU6050 IMU, balancing will not arm"), scan_i2c();
     else Serial.println("check: ok IMU");
     if (!link_begin()) problem("radio (SoftAP/ESP-NOW): no glove, no telemetry");

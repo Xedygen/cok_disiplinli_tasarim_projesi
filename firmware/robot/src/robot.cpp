@@ -165,7 +165,9 @@ void handle_glove(const Sensors &s) {
 
 void hold_targets(const Sensors &s, float dt) {
     float ex = tgt.x - s.x, eh = wrap180(tgt.heading - s.heading);
-    tgt.v_sp = clampf(POS_KP * ex, -MAX_SPEED_MPS, MAX_SPEED_MPS);
+    // No encoders: x is only an estimate, so standing still means v_sp 0 (tilt 0), not chasing the drifting x.
+    bool track_x = ENCODERS_FITTED || mode == MODE_MANUAL;
+    tgt.v_sp = track_x ? clampf(POS_KP * ex, -MAX_SPEED_MPS, MAX_SPEED_MPS) : 0;
     tgt.yaw_sp = clampf(HEADING_KP * eh, -MAX_YAW_DPS, MAX_YAW_DPS);
     tgt.lean_extra = 0;
     if (mode == MODE_MANUAL) {
@@ -205,7 +207,10 @@ void dock_targets(const Sensors &s, float dt) {
 
 // ---------------------------------------------------------------- control
 void balance(const Sensors &s, float dt) {
-    float lean_sp = clampf(speed_pid.update(tgt.v_sp - s.v, 0, dt), -tn.max_lean, tn.max_lean) + tgt.lean_extra;
+    // No encoders: s.v is estimated from our own motor command, so feeding it back locks the motors on. Hold tilt 0
+    // and move by leaning a little instead. ponytail: open-loop moves drift; fit encoders for a real speed loop.
+    float lean_sp = ENCODERS_FITTED ? speed_pid.update(tgt.v_sp - s.v, 0, dt) : tgt.v_sp * LEAN_PER_MPS;
+    lean_sp = clampf(lean_sp, -tn.max_lean, tn.max_lean) + tgt.lean_extra;
     float u = angle_pid.update(s.tilt - lean_sp, s.imu.pitch_dps, dt);
     float turn = tn.yaw_kp * (tgt.yaw_sp - s.imu.yaw_dps);
     drive_set(clampf(u - turn, -1, 1), clampf(u + turn, -1, 1), s.vbat_fast);
