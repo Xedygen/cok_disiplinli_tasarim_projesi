@@ -30,6 +30,40 @@ const fallTiltDeg = 45.0;
 const dockedTiltMaxDeg = 20.0;
 // battery_pct may dip a little on contact; a real fall while "charging" means it is not charging.
 const batteryDropMaxPct = 3;
+// C5 sequence (spec §5.3): wait 5 s with the box, about 1 m with a direction change, wait 5 s at the target.
+// The waits get the same ±2 s as every other duration (R-D-8).
+const integratedWaitSeconds = 5.0;
+const integratedMinTurnDeg = 45.0;
+// R-B-4: physical response within 2 s of the glove command.
+const reactionLimitSeconds = 2.0;
+
+/// Integrated task steps seen by the camera (C5). Distances and turns are
+/// relative to the start pose. Target fields are null when the robot never
+/// stopped after moving.
+class IntegratedSteps {
+  /// Seconds the robot stood still from Start Test until it first moved.
+  final double startHoldS;
+  final double? targetDistanceM, targetTurnDeg, targetHoldS;
+
+  /// Box seen on the robot, and never seen off it, during the target wait.
+  final bool? targetBoxOk;
+
+  const IntegratedSteps({
+    required this.startHoldS,
+    this.targetDistanceM,
+    this.targetTurnDeg,
+    this.targetHoldS,
+    this.targetBoxOk,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'start_hold_s': startHoldS,
+    'target_distance_m': targetDistanceM,
+    'target_turn_deg': targetTurnDeg,
+    'target_hold_s': targetHoldS,
+    'target_box_ok': targetBoxOk,
+  };
+}
 
 /// Values captured during one run. Camera-derived fields are null when the
 /// marker was not tracked; the evaluator then fails the check that needs them
@@ -63,6 +97,16 @@ class Measurement {
   final Direction? direction;
   final bool? boxOnBoard;
 
+  /// Integrated task only: the C5 steps before docking.
+  final IntegratedSteps? steps;
+
+  /// Seconds from the glove command reaching the robot to the camera seeing
+  /// motion (R-B-4); null when no new glove command was seen in the run.
+  final double? reactionS;
+
+  /// The first new glove command of the run, as an L1 name.
+  final String? reactionCmd;
+
   const Measurement({
     required this.durationS,
     required this.maxAbsTiltDeg,
@@ -80,6 +124,9 @@ class Measurement {
     this.headingChangeDeg,
     this.direction,
     this.boxOnBoard,
+    this.steps,
+    this.reactionS,
+    this.reactionCmd,
   });
 
   /// Field names follow L4 in docs/interfaces.md.
@@ -107,6 +154,9 @@ class Measurement {
       'at_station': atStation,
     },
     'box_on_board': boxOnBoard,
+    'integrated_steps': steps?.toJson(),
+    'reaction_s': reactionS,
+    'reaction_cmd': reactionCmd,
   };
 }
 
@@ -145,13 +195,15 @@ Verdict evaluate(TestTask task, Measurement m, {Direction? expected}) {
       final turn = expected == Direction.left || expected == Direction.right;
       checks
         ..add(turn ? _turn(m) : _distance(m))
-        ..add(_direction(m, expected));
+        ..add(_direction(m, expected))
+        ..add(_reaction(m));
     case TestTask.charging:
       checks
         ..add(_chargeStart(m))
         ..add(_docked(m));
     case TestTask.integrated:
       checks
+        ..addAll(_steps(m))
         ..add(_box(m))
         ..add(_chargeStart(m))
         ..add(_docked(m));
@@ -245,6 +297,70 @@ Check _docked(Measurement m) {
   );
 }
 
+/// R-B-4. The camera needs a few cm of motion to see it start, so this is a
+/// little longer than the true reaction.
+Check _reaction(Measurement m) {
+  final r = m.reactionS;
+  if (r == null && m.reactionCmd != null) {
+    return Check('reaction time', false, 'no motion after ${m.reactionCmd}');
+  }
+  if (r == null) {
+    return const Check(
+      'reaction time',
+      false,
+      'no new glove command seen; send STOP before Start Test, then the command',
+    );
+  }
+  return Check(
+    'reaction time',
+    r <= reactionLimitSeconds,
+    '${r.toStringAsFixed(1)} s after ${m.reactionCmd}, limit $reactionLimitSeconds s',
+  );
+}
+
+/// C5 steps 1-3: wait with the box, drive about 1 m with a turn, wait at the target.
+List<Check> _steps(Measurement m) {
+  final s = m.steps;
+  if (s == null) {
+    return const [Check('integrated steps', false, 'no camera measurement')];
+  }
+  const minWait = integratedWaitSeconds - durationToleranceSeconds;
+  final d = s.targetDistanceM, turn = s.targetTurnDeg, hold = s.targetHoldS;
+  final reached =
+      d != null &&
+      turn != null &&
+      d >= guidanceMinMetres &&
+      d <= guidanceMaxMetres &&
+      turn.abs() >= integratedMinTurnDeg;
+  return [
+    Check(
+      'start wait',
+      s.startHoldS >= minWait,
+      '${s.startHoldS.toStringAsFixed(1)} s still before moving, need $integratedWaitSeconds s ±$durationToleranceSeconds',
+    ),
+    Check(
+      'target reached',
+      reached,
+      d == null || turn == null
+          ? 'robot never stopped after moving'
+          : '${d.toStringAsFixed(2)} m, turned ${turn.abs().toStringAsFixed(0)}°; '
+                'need $guidanceMinMetres-$guidanceMaxMetres m and ≥ $integratedMinTurnDeg°',
+    ),
+    Check(
+      'target wait',
+      hold != null && hold >= minWait && s.targetBoxOk == true,
+      hold == null
+          ? 'no stop at the target'
+          : '${hold.toStringAsFixed(1)} s at target, need $integratedWaitSeconds s ±$durationToleranceSeconds; '
+                'box ${switch (s.targetBoxOk) {
+                  true => 'on robot',
+                  false => 'seen off robot',
+                  null => 'not seen',
+                }}',
+    ),
+  ];
+}
+
 Check _box(Measurement m) {
   final b = m.boxOnBoard;
   if (b == null) {
@@ -296,6 +412,9 @@ Measurement measure({
   bool? atStation,
   double? finalForwardM,
   double? finalRightM,
+  IntegratedSteps? steps,
+  /// Camera: when the robot first moved at or after the given time.
+  DateTime? Function(DateTime from)? firstMotionAfter,
 }) {
   final gaps = <double>[], gapAt = <double>[];
   var prev = start;
@@ -339,6 +458,33 @@ Measurement measure({
   }
   gap(prev, end);
 
+  // R-B-4: first change of glove_cmd to a motion command during the run.
+  // glove_cmd only holds the last command, so a repeat of the same command is
+  // invisible; the operator sends STOP before Start Test.
+  DateTime? cmdAt;
+  String? cmdName;
+  int? before;
+  for (final t in log) {
+    final g = t.gloveCmd;
+    if (g == null) continue;
+    if (before != null && g != before && g >= 1 && g <= 4) {
+      cmdAt = t.receivedAt;
+      cmdName = gloveCmdName(g);
+      break;
+    }
+    before = g;
+  }
+  double? reaction;
+  if (cmdAt != null && firstMotionAfter != null) {
+    // Telemetry is 5 Hz, so the command can reach the phone up to one packet
+    // after the robot already started moving.
+    final moved = firstMotionAfter(cmdAt.subtract(const Duration(milliseconds: 300)));
+    if (moved != null) {
+      final r = _secs(moved.difference(cmdAt));
+      reaction = r < 0 ? 0 : r;
+    }
+  }
+
   return Measurement(
     durationS: _secs(end.difference(start)),
     fallS: fall,
@@ -358,6 +504,9 @@ Measurement measure({
     headingChangeDeg: headingChangeDeg,
     direction: direction,
     boxOnBoard: boxOnBoard,
+    steps: steps,
+    reactionS: reaction,
+    reactionCmd: cmdName,
   );
 }
 

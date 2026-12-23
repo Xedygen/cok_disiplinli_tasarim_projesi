@@ -43,7 +43,8 @@ class MarkerCamera {
     );
     final c = CameraController(
       back,
-      ResolutionPreset.high,
+      // 1080p: the 4.5 cm box marker is read reliably only up to ~1.5 m at 720p.
+      ResolutionPreset.veryHigh,
       enableAudio: false,
       imageFormatGroup: ImageFormatGroup.yuv420,
     );

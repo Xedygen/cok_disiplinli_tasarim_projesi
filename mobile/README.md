@@ -43,6 +43,9 @@ press Connect.
 | R-D-6 | Docked judged from camera (robot next to station marker id 2) + docked tilt + charging + battery | done; tilt limit needs a real measurement |
 | R-D-7 | End Test button + auto-stop per task (30 s, robot stopped 3 s, charging started, 2 min limit) | done |
 | R-D-8 | Automatic pass/fail: duration ±2 s, distance 0.8-1.2 m, direction, final position, box on board | done |
+| C5 | Integrated Task steps from the camera: 5 s start wait, about 1 m with a turn, 5 s wait at the target with the box | done; not yet tried with a real run |
+| R-B-4 | Robot Guidance: reaction time from the glove command (`glove_cmd`) to camera-seen motion, limit 2 s | done |
+| R-D-1 | Start Test disabled without telemetry or robot marker; warning when the phone is too far | done |
 | R-D-9 | Tamper-evident report, export, verify | done (hash chain + video SHA-256, Verify button, share sheet) |
 
 ## Next steps
@@ -50,11 +53,20 @@ press Connect.
 1. **Real link on a phone**: robot powered, phone on `CDTP-Robot`, Robot Wi-Fi source. Banner must show packets rising
    at ~5/s and no gaps. Turn the screen off for 10 s and back on: gaps are expected only while the app is paused.
 2. **Test tracking with printed markers**: `docs/markers/aruco4x4_id0_robot.png` (robot), `id1_box`, `id2_station`, each
-   printed at exactly 10 cm.
+   printed at exactly 10 cm (box: 4.5 cm). Print-ready A4 pages: `docs/markers/aruco_markers_A4.pdf`.
 3. **Measure the docked tilt**: dock the robot, read `Tilt` on the app, set `dockedTiltMaxDeg` to that + 5°.
 
 Note: `opencv_dart` is built from source with the ArUco module (see `hooks:` in `pubspec.yaml`). The first build after a
 clean takes several minutes.
+
+## Operator notes
+
+- **Robot Guidance:** send STOP from the glove before pressing Start Test, then the command. The robot only reports
+  the last glove command (`glove_cmd`), so the same command twice in a row cannot be told apart and the reaction-time
+  check fails with "no new glove command seen".
+- **Integrated Task:** keep the target point more than 30 cm from the station marker. Stops next to the station count
+  as docking, not as the target wait.
+- **Phone distance:** within 2 m of the robot's path. The app warns when the robot marker looks too small.
 
 ## Tamper evidence
 
@@ -87,5 +99,14 @@ the phone.
   `right_m`), judged through distance and direction. For charging and integrated it is `at_station`.
 - **Share sheet via `share_plus`**: tap a report to send its JSON and the video. Verify recomputes the whole chain and
   every video's SHA-256. File names from report JSON are checked so a tampered report cannot point outside the folder.
+- **Integrated Task steps** (`CameraRun.integratedSteps`): the start wait ends when the robot first moves more than
+  5 cm or 8° from its start pose (a balancing robot sways a few cm). The target is the first later stop of at least
+  3 s (5 s −2 s) whose average pose is 0.8-1.2 m from the start and turned at least 45°; a stop's first and last frames
+  can be the approach or the departure, so the average is used. If no stop qualifies, the report shows the longest
+  stop so the failure is visible. The box must be seen on the robot during that stop and never seen off it.
+- **Reaction time** starts when telemetry first shows a new motion command in `glove_cmd` and ends at the first
+  camera pose 5 cm or 8° away from where the robot was. Telemetry is 5 Hz, so motion up to 0.3 s before the packet
+  still counts; a negative result is reported as 0. The 5 cm threshold makes the figure slightly longer than the real
+  reaction.
 - **Gradle heap capped at 2 GB** in `android/gradle.properties` (was 8 GB with heap dumps), so a failing build cannot
   fill the disk with dumps.

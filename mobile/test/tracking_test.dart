@@ -114,12 +114,13 @@ void main() {
       headingChangeDeg: turn,
       direction: d,
     );
+    // Reaction time is checked separately (steps_and_reaction_test.dart).
     expect(
       evaluate(
         TestTask.robotGuidance,
         m(85, Direction.left),
         expected: Direction.left,
-      ).passed,
+      ).checks.where((c) => c.name != 'reaction time').every((c) => c.passed),
       isTrue,
     );
     expect(

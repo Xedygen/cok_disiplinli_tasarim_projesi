@@ -84,7 +84,7 @@ Version: 0.1 (draft)
 
 ## L4: Report file (app output)
 
-Version: 0.2. Written by `mobile/` (`lib/main.dart`, `lib/evaluation.dart`), one JSON file per run, read by the jury.
+Version: 0.3. Written by `mobile/` (`lib/main.dart`, `lib/evaluation.dart`), one JSON file per run, read by the jury.
 
 | Field          | Meaning |
 |----------------|---------|
@@ -102,6 +102,8 @@ Version: 0.2. Written by `mobile/` (`lib/main.dart`, `lib/evaluation.dart`), one
 | `measurement.charging_detected_s` | seconds from first DOCKED packet to `charging = true` |
 | `measurement.docked_tilt_deg`, `battery_drop_pct` | tilt at charging start; battery at docking minus battery at the end |
 | `measurement.box_on_board` | Integrated Task load condition |
+| `measurement.integrated_steps` | Integrated Task only: `start_hold_s` (still before first motion), `target_distance_m`, `target_turn_deg`, `target_hold_s`, `target_box_ok` at the first stop that is ≥ 3 s, 0.8-1.2 m away and turned ≥ 45° (C5 steps 1-3) |
+| `measurement.reaction_s`, `reaction_cmd` | Robot Guidance: seconds from the first new glove command in `glove_cmd` to the camera seeing motion (R-B-4, limit 2 s) |
 | `measurement.link_gaps` | `[{at_s, gap_s}]`, every telemetry gap over 2 s |
 | `checks`       | `[{name, passed, detail}]`, one per criterion |
 | `result`       | `PASS` / `FAIL` |
@@ -116,14 +118,20 @@ Version: 0.2 · Printable files in [markers/](markers/)
 | Marker | Dictionary | Id | Black square side | Placement |
 |--------|------------|----|-------------------|-----------|
 | Robot  | ArUco 4x4_50 | 0 | **10 cm** | flat on top of the robot, facing up; marker "up" edge points to the robot's front |
-| Box    | ArUco 4x4_50 | 1 | 10 cm | on the medication box lid, facing up |
+| Box    | ArUco 4x4_50 | 1 | **4.5 cm** | on the medication box lid, facing up; must not cover any part of the robot marker |
 | Station | ArUco 4x4_50 | 2 | 10 cm | flat on top of the charging station, facing up, fully in the camera view (R-D-6) |
 
 Rules:
 
-- Print at exactly 10 cm (the app's `markerSideM`); measure after printing. Matte paper, no glare.
+- Print the robot and station markers at exactly 10 cm (the app's `markerSideM`); measure after printing. Matte paper, no glare.
+- The box marker is 4.5 cm so it fits the 95 x 50 mm lid. The app uses only its centre, so its size is not configured anywhere; at 1080p it is read reliably up to 2.5 m (synthetic-image test), at 720p only up to about 1.5 m.
 - Keep the white border around each marker; detection needs it.
 - The robot must stand still for the first second after Start Test: the app calibrates from those frames.
+- Start Test stays disabled until telemetry is arriving and the robot marker is in view. If the marker looks small
+  (side < 3.5 % of the image width, about 2 m away at 720p) the app warns: beyond 2 m the 1 m measurement came out
+  10-30 % short in synthetic-image tests.
+- Integrated Task: the target point must be more than 30 cm from the station marker, otherwise the wait at the target
+  is taken for docking and not counted.
 - The phone must see the whole motion area from a fixed position (R-D-1).
 - The station marker must be visible while the robot is docked. The app counts the robot as at the station when the
   marker centres are within 3 station-marker sides of each other in the image (about 30 cm), so the different heights of

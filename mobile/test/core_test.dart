@@ -13,6 +13,7 @@ Telemetry tel(
   RobotMode mode = RobotMode.balancing,
   bool charging = false,
   double tilt = 1,
+  int? glove,
 }) => Telemetry(
   robotMs: (s * 1000).round(),
   tiltDeg: tilt,
@@ -20,6 +21,7 @@ Telemetry tel(
   batteryPct: 80,
   mode: mode,
   lastCmd: 0,
+  gloveCmd: glove,
   receivedAt: t0.add(Duration(milliseconds: (s * 1000).round())),
 );
 
@@ -107,12 +109,14 @@ void main() {
     });
 
     test('guidance needs distance in 0.8-1.2 m and matching direction', () {
+      // STOP, then FORWARD at 2 s; the camera sees motion 0.8 s later.
       Measurement g(double? d, Direction? dir) => measure(
         start: t0,
         end: at(5),
-        log: everySecond(5),
+        log: [for (var i = 1; i <= 5; i++) tel(i.toDouble(), glove: i < 2 ? 0 : 1)],
         distanceM: d,
         direction: dir,
+        firstMotionAfter: (_) => at(2.8),
       );
       expect(
         evaluate(

@@ -234,6 +234,11 @@ const boxMarkerId = 1;
 const stationMarkerId = 2;
 const markerSideM = 0.10;
 
+/// Robot marker side / image long side below which the phone is too far.
+/// At 720p a 10 cm marker is this small at about 2 m; beyond that the 1 m
+/// measurement came out 10-30 % short in synthetic-image tests.
+const minMarkerScale = 0.035;
+
 /// R-D-6: robot marker within [maxSides] station-marker sides of the station
 /// marker in the image (both 10 cm, so 3 sides ≈ 30 cm). Pixel ratio, so it
 /// needs no calibration and works even if the station is off the robot's plane.
@@ -246,6 +251,15 @@ bool nearStation(Corners robot, Corners station, {double maxSides = 3}) {
 }
 
 const _calibrationFrames = 5;
+// A balancing robot sways a few cm while "still"; anything beyond this is motion.
+const _holdMoveM = 0.05;
+const _holdTurnRad = 8 * pi / 180;
+
+bool _differs(Pose a, Pose b) =>
+    (a.p - b.p).len > _holdMoveM ||
+    (a.headingRad - b.headingRad).abs() > _holdTurnRad;
+
+double _s(Duration d) => d.inMicroseconds / 1e6;
 const _boxRecent = Duration(seconds: 1);
 const _boxMaxOffsetM = 0.25;
 
@@ -260,7 +274,15 @@ class CameraRun {
   bool _stationSeen = false;
   Duration _now = Duration.zero;
 
-  CameraRun({this.sideM = markerSideM});
+  /// Camera time of Start Test; poses only begin after calibration.
+  final Duration? startT;
+
+  /// Per pose in [track]: box seen near the robot (true), seen off it
+  /// (false), not seen (null); and robot next to the station marker.
+  final List<bool?> _boxAt = [];
+  final List<bool> _stationAt = [];
+
+  CameraRun({this.sideM = markerSideM, this.startT});
 
   bool get calibrated => homography != null;
 
@@ -281,10 +303,97 @@ class CameraRun {
     }
     final pose = poseOf(t, robot, h);
     track.add(pose);
+    bool? boxNear;
     if (box != null) {
       final b = poseOf(t, box, h);
-      if ((b.p - pose.p).len <= _boxMaxOffsetM) _lastBoxNearRobot = t;
+      boxNear = (b.p - pose.p).len <= _boxMaxOffsetM;
+      if (boxNear) _lastBoxNearRobot = t;
     }
+    _boxAt.add(boxNear);
+    _stationAt.add(station != null && nearStation(robot, station));
+  }
+
+  /// Camera time of the first pose at or after [from] that has moved away
+  /// from where the robot was at [from]; null if it did not move.
+  Duration? firstMotionAfter(Duration from) {
+    final ps = track.poses;
+    if (ps.isEmpty) return null;
+    var ref = ps.first;
+    for (final p in ps) {
+      if (p.t > from) break;
+      ref = p;
+    }
+    for (final p in ps) {
+      if (p.t >= from && _differs(ref, p)) return p.t;
+    }
+    return null;
+  }
+
+  /// C5 steps 1-3 for the Integrated Task. The target is the first stop
+  /// after moving that is long enough and about 1 m away with a turn; if
+  /// there is none, the longest stop, so the report shows what went wrong.
+  /// Stops next to the station marker are the docking, not the target.
+  IntegratedSteps? integratedSteps() {
+    final ps = track.poses;
+    if (ps.isEmpty) return null;
+    final p0 = ps.first;
+    final move = ps.indexWhere((p) => _differs(p0, p));
+    final startHold = _s((move < 0 ? ps.last.t : ps[move].t) - (startT ?? p0.t));
+    if (move < 0) return IntegratedSteps(startHoldS: startHold);
+
+    final minHold = Duration(
+      milliseconds:
+          ((integratedWaitSeconds - durationToleranceSeconds) * 1000).round(),
+    );
+    // A stop's first and last frames can be the tail of the approach or the
+    // start of the departure, so a stop is judged by its average pose.
+    Pose rest(int i, int j) {
+      final seg = ps.sublist(i, j + 1);
+      var p = const Pt(0, 0);
+      var h = 0.0;
+      for (final q in seg) {
+        p = p + q.p * (1 / seg.length);
+        h += q.headingRad / seg.length;
+      }
+      return Pose(ps[j].t, p, h);
+    }
+
+    double dist(Pose p) => (p.p - p0.p).len;
+    double turn(Pose p) => (p.headingRad - p0.headingRad) * 180 / pi;
+    bool target(Pose p) =>
+        dist(p) >= guidanceMinMetres &&
+        dist(p) <= guidanceMaxMetres &&
+        turn(p).abs() >= integratedMinTurnDeg;
+
+    ({int i, int j})? pick;
+    for (var i = move; i < ps.length;) {
+      var j = i;
+      while (j + 1 < ps.length && !_differs(ps[i], ps[j + 1])) {
+        j++;
+      }
+      final hold = ps[j].t - ps[i].t;
+      final docked = _stationAt.sublist(i, j + 1).any((x) => x);
+      if (!docked && hold > Duration.zero) {
+        if (hold >= minHold && target(rest(i, j))) {
+          pick = (i: i, j: j);
+          break;
+        }
+        if (pick == null || hold > ps[pick.j].t - ps[pick.i].t) {
+          pick = (i: i, j: j);
+        }
+      }
+      i = j + 1;
+    }
+    if (pick == null) return IntegratedSteps(startHoldS: startHold);
+    final a = rest(pick.i, pick.j);
+    final box = _boxAt.sublist(pick.i, pick.j + 1);
+    return IntegratedSteps(
+      startHoldS: startHold,
+      targetDistanceM: dist(a),
+      targetTurnDeg: turn(a),
+      targetHoldS: _s(a.t - ps[pick.i].t),
+      targetBoxOk: box.contains(false) ? false : (box.contains(true) ? true : null),
+    );
   }
 
   /// Null when the robot was never tracked; otherwise whether the box marker

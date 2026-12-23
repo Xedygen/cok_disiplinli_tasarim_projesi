@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -110,6 +111,33 @@ class _MonitorPageState extends State<MonitorPage> {
   bool get _markerVisible => _fresh((d) => d.robot);
   bool get _stationVisible => _fresh((d) => d.station);
 
+  /// Robot marker side as a fraction of the camera image's long side.
+  double? get _markerScale {
+    final r = _lastDet?.robot, size = _cam?.controller.value.previewSize;
+    if (!_markerVisible || r == null || size == null) return null;
+    final side =
+        ((r[1] - r[0]).len + (r[2] - r[1]).len + (r[3] - r[2]).len + (r[0] - r[3]).len) / 4;
+    return side / max(size.width, size.height);
+  }
+
+  /// Why Start Test is disabled; null when a test can start. Starting without
+  /// telemetry or without the robot marker would only produce a FAIL report.
+  String? get _startBlocker {
+    if (!_connected) return 'Not connected to the robot';
+    if (_cam == null) return 'Camera not ready';
+    if (!_linkOk) return 'No telemetry in the last 2 s';
+    if (!_markerVisible) return 'Robot marker not in view';
+    return null;
+  }
+
+  /// Warning that does not block the start.
+  String? get _startWarning {
+    final s = _markerScale;
+    return s != null && s < minMarkerScale
+        ? 'Robot marker looks small: put the phone within 2 m of the robot'
+        : null;
+  }
+
   String get _motionText {
     final run = _run;
     if (run == null) return _markerVisible ? 'ready' : 'no marker';
@@ -166,7 +194,7 @@ class _MonitorPageState extends State<MonitorPage> {
       _verdict = null;
       _hash = null;
       _error = null;
-      _run = CameraRun();
+      _run = CameraRun(startT: cam.now);
       _runStart = DateTime.now();
     });
   }
@@ -199,6 +227,7 @@ class _MonitorPageState extends State<MonitorPage> {
       _run = null;
     });
     final summary = run.track.summary();
+    final camStart = run.startT ?? Duration.zero;
     final m = measure(
       start: start,
       end: end,
@@ -210,6 +239,11 @@ class _MonitorPageState extends State<MonitorPage> {
       atStation: run.atStation(),
       finalForwardM: summary?.forwardM,
       finalRightM: summary?.rightM,
+      steps: _task == TestTask.integrated ? run.integratedSteps() : null,
+      firstMotionAfter: (from) {
+        final t = run.firstMotionAfter(camStart + from.difference(start));
+        return t == null ? null : start.add(t - camStart);
+      },
     );
     final v = evaluate(_task, m, expected: _expected);
     try {
@@ -335,6 +369,14 @@ class _MonitorPageState extends State<MonitorPage> {
               ],
             ],
           ),
+          if (!running && (_startBlocker ?? _startWarning) != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                (_startBlocker ?? _startWarning)!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -347,9 +389,9 @@ class _MonitorPageState extends State<MonitorPage> {
             ),
           const SizedBox(height: 8),
           FilledButton(
-            onPressed: !_connected || _cam == null
-                ? null
-                : (running ? _endTest : _startTest),
+            onPressed: running
+                ? _endTest
+                : (_startBlocker == null ? _startTest : null),
             child: Text(running ? 'End Test' : 'Start Test'),
           ),
         ],
