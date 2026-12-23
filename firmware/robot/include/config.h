@@ -36,7 +36,7 @@ constexpr float VBAT_FIXED_V = 0.0f;
 constexpr float VBAT_PRESENT_MIN_V = 5.0f;                    // below this the divider is taken as not connected
 
 // Flip if a motor or encoder runs backwards on the bench.
-constexpr bool MOTOR_L_REVERSED = false, MOTOR_R_REVERSED = false;
+constexpr bool MOTOR_L_REVERSED = false, MOTOR_R_REVERSED = true;   // right motor wired backwards
 
 // ---- IMU mounting: which MPU6050 axis points forward / up / along the axle, and the sign ----
 // Axis indices: 0 = X, 1 = Y, 2 = Z of the chip. Sign +1 when that chip axis points to the robot's front / top.
