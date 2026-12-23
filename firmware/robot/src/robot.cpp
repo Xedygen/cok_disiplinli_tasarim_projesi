@@ -64,7 +64,7 @@ bool is_active(Mode m) { return m == MODE_BALANCING || m == MODE_MANUAL || m == 
 void sense(Sensors &s, float dt) {
     static ImuSample last = {};
     static int imu_fails = IMU_FAIL_LIMIT;                 // lost until the first good read
-    static float heading = 0, vbat_fast = -1, vbat_slow = -1;
+    static float heading = 0, vbat_fast = -1, vbat_slow = -1, v_est = 0, x_est = 0;
     static SlidingRate<SPEED_SAMPLES> speed;
     static Debounce contact(DOCK_DEBOUNCE_LOOPS);
     static uint32_t ir_prev[3] = {0, 0, 0}, loops = 0;
@@ -78,8 +78,17 @@ void sense(Sensors &s, float dt) {
     s.tilt = last.pitch_deg - tn.trim;
     heading = wrap180(heading + last.yaw_dps * dt);
     s.heading = heading;
-    s.x = (drive_left_m() + drive_right_m()) / 2;
-    s.v = speed.update(s.x, dt);
+    if (ENCODERS_FITTED) {
+        s.x = (drive_left_m() + drive_right_m()) / 2;
+        s.v = speed.update(s.x, dt);
+    } else {
+        // ponytail: open-loop odometry from the motor command; load and slip make x drift (step moves land short or
+        // long, position hold creeps). Fit encoders and set ENCODERS_FITTED if that matters.
+        v_est = lowpass(v_est, drive_cmd() * WHEEL_MPS_AT_FULL_CMD, dt, MOTOR_TAU_S);
+        x_est += v_est * dt;
+        s.x = x_est;
+        s.v = v_est;
+    }
 
     loops++;
     if (loops % IR_WINDOW_LOOPS == 0) {

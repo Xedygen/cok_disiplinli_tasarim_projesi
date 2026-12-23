@@ -8,7 +8,8 @@ constexpr int PIN_SDA = 8, PIN_SCL = 9;                       // MPU6050
 constexpr int PIN_PWMA = 4, PIN_AIN1 = 5, PIN_AIN2 = 6;       // TB6612 A = left motor
 constexpr int PIN_PWMB = 7, PIN_BIN1 = 15, PIN_BIN2 = 16;     // TB6612 B = right motor
 constexpr int PIN_STBY = 17;
-constexpr int PIN_ENC_L = 10, PIN_ENC_R = 11;                 // LM393 slot sensors, digital out
+constexpr bool ENCODERS_FITTED = false;                       // breadboard build has none; speed is estimated instead
+constexpr int PIN_ENC_L = 10, PIN_ENC_R = 11;                 // LM393 slot sensors, digital out (when fitted)
 constexpr int PIN_IR_L = 12, PIN_IR_C = 13, PIN_IR_R = 14;    // 38 kHz receivers, low while carrier is seen
 constexpr int PIN_DOCK = 21;                                  // detect pad, pulled up, low when touching the station
 constexpr int PIN_VBAT = 1;                                   // ADC1_CH0 through 100k / 22k divider
@@ -41,6 +42,9 @@ constexpr int ENC_SLOTS = 20;                                 // printed disc; b
 constexpr float M_PER_TICK = 3.14159265f * WHEEL_D_M / (2 * ENC_SLOTS);
 constexpr uint32_t ENC_DEBOUNCE_US = 300;                     // LM393 edge chatter; real edges are >= ~5 ms apart
 constexpr float ENC_DIR_MIN_CMD = 0.05f;                      // tick sign only follows commands at least this big
+// No encoders: wheel speed = lowpassed motor command x this. Calibrate: drive 1 m, scale by actual / reported distance.
+constexpr float WHEEL_MPS_AT_FULL_CMD = 0.65f;                 // TT 1:48 at MOTOR_V_MAX, ~190 rpm loaded
+constexpr float MOTOR_TAU_S = 0.1f;                            // motor + wheel spin-up time constant
 
 // ---- motors: 6 V TT motors on a 3S pack, so the duty is capped by measured battery voltage ----
 constexpr float MOTOR_V_MAX = 6.0f;                           // motor rating; 7.0 max if recovery lacks torque

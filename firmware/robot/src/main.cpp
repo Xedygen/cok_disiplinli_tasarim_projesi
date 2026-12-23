@@ -48,7 +48,9 @@ void check_inputs() {
         {PIN_ENC_L, "left encoder (GPIO10)"}, {PIN_ENC_R, "right encoder (GPIO11)"},
         {PIN_IR_L, "IR receiver L (GPIO12)"}, {PIN_IR_C, "IR receiver C (GPIO13)"}, {PIN_IR_R, "IR receiver R (GPIO14)"},
     };
+    if (!ENCODERS_FITTED) Serial.println("check: encoders not fitted (config.h), speed estimated from motor command");
     for (const auto &l : lines) {
+        if (!ENCODERS_FITTED && (l.pin == PIN_ENC_L || l.pin == PIN_ENC_R)) continue;
         if (floating(l.pin)) problem(l.name);
         else Serial.printf("check: ok %s\n", l.name);
     }

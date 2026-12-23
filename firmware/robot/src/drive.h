@@ -12,3 +12,6 @@ void drive_off();                                      // STBY low, both motors 
 void drive_ticks(int32_t &left, int32_t &right);
 float drive_left_m();
 float drive_right_m();
+
+// Mean of the last applied left/right command, 0 after drive_off. Control task only.
+float drive_cmd();
