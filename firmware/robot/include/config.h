@@ -55,7 +55,7 @@ constexpr float MOTOR_DEADBAND = 0.02f;                       // duty below whic
 // ---- control loop ----
 constexpr float LOOP_HZ = 200.0f;
 constexpr float FILTER_ALPHA = 0.98f;                         // complementary filter, gyro weight
-constexpr float BALANCE_TRIM_DEG = 4.0f;                      // upright angle offset (model CoM lean), tune on robot
+constexpr float BALANCE_TRIM_DEG = 2.7f;                      // upright angle offset (model CoM lean), tune on robot
 constexpr float FAULT_TILT_DEG = 40.0f;                       // cut motors past this
 constexpr float ARM_TILT_DEG = 3.0f;                          // start balancing once held this upright...
 constexpr float ARM_HOLD_S = 0.5f;                            // ...for this long
