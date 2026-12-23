@@ -120,7 +120,7 @@ void setup() {
     console_begin();
     if (missing) Serial.printf("robot: self-check found %d problem(s), see `check:` lines above\n", missing);
     else Serial.println("robot: self-check passed");
-    Serial.println("robot: ready, hold upright to start balancing");
+    Serial.println(BOOT_IN_BENCH ? "robot: ready, motors off (bench); `exit` or the site starts balance" : "robot: ready, hold upright to start balancing");
 }
 
 void loop() { vTaskDelete(nullptr); }   // all work is in the control and console tasks

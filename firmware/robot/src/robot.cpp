@@ -25,7 +25,7 @@ void IRAM_ATTR on_ir_r() { ir_edges[2]++; }
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 Telemetry tele = {};
 RobotDebug dbg = {};
-bool bench_on = false;
+bool bench_on = BOOT_IN_BENCH;    // start with motors off; `exit` (site: Dengeyi başlat) arms balance
 int bench_side = 0;
 float bench_cmd = 0;
 uint32_t bench_until = 0;

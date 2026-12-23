@@ -10,6 +10,7 @@ constexpr int PIN_PWMB = 7, PIN_BIN1 = 15, PIN_BIN2 = 16;     // TB6612 B = righ
 constexpr int PIN_STBY = 17;
 constexpr bool ENCODERS_FITTED = false;                       // breadboard build has none; speed is estimated instead
 // Back-EMF sense: each motor terminal -> 47k -> pin -> 10k -> GND. ADC1 only (ADC2 is unusable with Wi-Fi).
+constexpr bool BOOT_IN_BENCH = true;   // boot with motors off; balance starts only on `exit`
 constexpr bool EMF_FITTED = false;  // on hold: needs PWMB on GPIO18 and the 4 dividers wired
 constexpr int PIN_EMF_AO1 = 2, PIN_EMF_AO2 = 3, PIN_EMF_BO1 = 7, PIN_EMF_BO2 = 10;
 constexpr float EMF_DIVIDER = (47.0f + 10.0f) / 10.0f;
