@@ -63,7 +63,9 @@ int search_side = 1;
 uint32_t late_loops = 0;
 
 // Speed is measured (encoders, or back-EMF with the loop switched on): close the speed loop and track x.
-bool v_measured() { return ENCODERS_FITTED || (EMF_FITTED && tn.vloop > 0.5f); }
+// vloop 1 closes the speed loop on s.v: back-EMF speed if fitted, else the motor-command estimate (stops slow runaways,
+// but a stalled wheel reads as moving). ponytail: command estimate is open-loop; back-EMF or encoders measure it.
+bool v_measured() { return ENCODERS_FITTED || tn.vloop > 0.5f; }
 
 bool is_active(Mode m) { return m == MODE_BALANCING || m == MODE_MANUAL || m == MODE_DOCKING; }
 

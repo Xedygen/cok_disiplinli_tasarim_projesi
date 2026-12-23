@@ -118,7 +118,7 @@ const Param PARAMS[] = {
     {"ke", &Tuning::ke, 0.5f, 40, "back-EMF per wheel speed, V/(m/s) (MOTOR_KE)"},
     {"rm", &Tuning::rm, 0.5f, 100, "motor winding resistance, ohm (MOTOR_R_OHM)"},
     {"vd", &Tuning::vd, 0, 1, "driver body diode drop, V (EMF_DIODE_V)"},
-    {"vloop", &Tuning::vloop, 0, 1, "1 = speed loop on back-EMF speed, 0 = tilt only"},
+    {"vloop", &Tuning::vloop, 0, 1, "1 = speed loop (back-EMF, else command estimate), 0 = tilt only"},
 };
 
 void show_tuning() {
