@@ -141,10 +141,14 @@ inline uint8_t battery_pct(float volts, float empty, float full) {
 }
 
 // Motor duty with the deadband jumped and the battery-voltage cap applied. cmd in [-1, 1].
+constexpr float DEADBAND_RAMP = 0.03f;   // |cmd| over which the deadband offset fades in
 inline float motor_duty(float cmd, float vbat, float v_max, float deadband) {
     if (fabsf(cmd) < 1e-3f) return 0;
     float cap = vbat > 1 ? clampf(v_max / vbat, 0, 1) : 0.5f;
-    float mag = deadband + (1 - deadband) * clampf(fabsf(cmd), 0, 1);
+    float c = clampf(fabsf(cmd), 0, 1);
+    float mag = deadband + (1 - deadband) * c;
+    // Ramp the deadband jump in over tiny commands: a step at 0 turns gyro noise near upright into chatter.
+    if (c < DEADBAND_RAMP) mag *= c / DEADBAND_RAMP;
     return copysignf(mag * cap, cmd);
 }
 

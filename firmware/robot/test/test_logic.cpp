@@ -92,7 +92,9 @@ int main() {
     assert(motor_duty(0, 12, 7.5f, 0.06f) == 0);
     assert(near(motor_duty(1, 12.6f, 6.0f, 0.06f), 6.0f / 12.6f));    // full command never exceeds 6 V
     assert(motor_duty(-0.5f, 12, 7.5f, 0.06f) < 0);
-    assert(near(motor_duty(0.01f, 15, 7.5f, 0.1f), (0.1f + 0.9f * 0.01f) * 0.5f));
+    assert(near(motor_duty(0.05f, 15, 7.5f, 0.1f), (0.1f + 0.9f * 0.05f) * 0.5f));   // past the ramp: full offset
+    assert(near(motor_duty(0.015f, 12, 12, 0.08f), 0.5f * (0.08f + 0.92f * 0.015f)));  // half way up the ramp
+    assert(fabsf(motor_duty(0.002f, 12, 12, 0.08f)) < 0.01f);                         // no jump at zero
 
     assert(near(wrap180(190), -170) && near(fabsf(wrap180(-540)), 180));   // ±180 are the same heading
     puts("logic: all checks passed");
