@@ -162,13 +162,16 @@ function showTune(list) {
   }
 }
 
+let tele = null, teleAt = -1e9;
 const es = new EventSource("/events");
 es.onmessage = ev => {
   const d = JSON.parse(ev.data);
   if (d.imu) onImu(d);
   else if (d.tune) showTune(d.tune);
   else if (d.reply !== undefined) log(d.reply);
-  else if (d.battery_pct !== undefined && !last) lastAt = performance.now();   // 5 Hz broadcast: robot is there
+  else if (d.battery_pct !== undefined) {   // 5 Hz broadcast: robot is there; plot its tilt when the 50 Hz stream is missing
+    if (performance.now() - lastAt > 1000) { push("tilt", d.tilt_deg); tele = d; teleAt = performance.now(); }
+  }
 };
 
 setInterval(() => { hz = count; count = 0; }, 1000);
@@ -176,7 +179,10 @@ setInterval(() => { if (!tune.length) send("tunejson"); }, 1500);
 
 function kv() {
   const on = performance.now() - lastAt < 1000;
-  $("conn").textContent = on ? `bağlı, ${hz} Hz` : "bağlantı yok";
+  const t5 = !on && performance.now() - teleAt < 1000;   // only the 5 Hz broadcast: command port not answering
+  $("conn").textContent = on ? `bağlı, ${hz} Hz`
+    : t5 ? `yalnız 5 Hz telemetri: tilt ${tele.tilt_deg.toFixed(1)}°, mod ${tele.mode}, pil %${tele.battery_pct} (komut portu cevap vermiyor)`
+    : "bağlantı yok";
   $("conn").className = on ? "" : "off";
   if (!last) return;
   const d = last, f = (x, n = 2) => (+x).toFixed(n);
