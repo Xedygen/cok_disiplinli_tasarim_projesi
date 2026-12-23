@@ -31,7 +31,8 @@ float bench_cmd = 0;
 uint32_t bench_until = 0;
 bool cal_req = false;
 Tuning tune = {ANGLE_KP,         ANGLE_KI,     ANGLE_KD,       SPEED_KP,    SPEED_KI,
-               BALANCE_TRIM_DEG, MAX_LEAN_DEG, MOTOR_DEADBAND, MOTOR_V_MAX, YAW_RATE_KP, FILTER_ALPHA};
+               BALANCE_TRIM_DEG, MAX_LEAN_DEG, MOTOR_DEADBAND, MOTOR_V_MAX, YAW_RATE_KP, FILTER_ALPHA,
+               MOTOR_KE,         MOTOR_R_OHM,  EMF_DIODE_V,    0};
 
 struct Sensors {
     ImuSample imu;      // last good sample
@@ -41,6 +42,8 @@ struct Sensors {
     bool ir[3];
     uint16_t ir_window[3];
     bool contact, charging;
+    DriveEmf emf;
+    float i_l, i_r, torque;
 };
 
 struct Targets {
@@ -59,6 +62,9 @@ bool dock_armed = true;   // cleared by a docking timeout or leaving the dock; t
 int search_side = 1;
 uint32_t late_loops = 0;
 
+// Speed is measured (encoders, or back-EMF with the loop switched on): close the speed loop and track x.
+bool v_measured() { return ENCODERS_FITTED || (EMF_FITTED && tn.vloop > 0.5f); }
+
 bool is_active(Mode m) { return m == MODE_BALANCING || m == MODE_MANUAL || m == MODE_DOCKING; }
 
 // ---------------------------------------------------------------- sensing
@@ -69,6 +75,7 @@ void sense(Sensors &s, float dt) {
     static SlidingRate<SPEED_SAMPLES> speed;
     static Debounce contact(DOCK_DEBOUNCE_LOOPS);
     static uint32_t ir_prev[3] = {0, 0, 0}, loops = 0;
+    loops++;
     static uint16_t ir_win[3] = {0, 0, 0};
 
     ImuSample r = imu_read(dt);
@@ -82,16 +89,30 @@ void sense(Sensors &s, float dt) {
     if (ENCODERS_FITTED) {
         s.x = (drive_left_m() + drive_right_m()) / 2;
         s.v = speed.update(s.x, dt);
+    } else if (EMF_FITTED) {
+        static DriveEmf emf = {};
+        if (loops % EMF_EVERY_LOOPS == 0) {
+            drive_emf(emf, tn.vd);
+            float v = (emf.emf_l + emf.emf_r) / (2 * tn.ke);
+            v_est = lowpass(v_est, v, dt * EMF_EVERY_LOOPS, EMF_TAU_S);
+        }
+        x_est += v_est * dt;
+        s.x = x_est;
+        s.v = v_est;
+        s.emf = emf;
+        float kt = tn.ke * WHEEL_D_M / 2;                 // N m/A at the wheel equals V/(rad/s)
+        s.i_l = (emf.v_l - emf.emf_l) / tn.rm;
+        s.i_r = (emf.v_r - emf.emf_r) / tn.rm;
+        s.torque = kt * (s.i_l + s.i_r);
     } else {
         // ponytail: open-loop odometry from the motor command; load and slip make x drift (step moves land short or
-        // long, position hold creeps). Fit encoders and set ENCODERS_FITTED if that matters.
+        // long, position hold creeps). Fit encoders or the back-EMF sense if that matters.
         v_est = lowpass(v_est, drive_cmd() * WHEEL_MPS_AT_FULL_CMD, dt, MOTOR_TAU_S);
         x_est += v_est * dt;
         s.x = x_est;
         s.v = v_est;
     }
 
-    loops++;
     if (loops % IR_WINDOW_LOOPS == 0) {
         for (int i = 0; i < 3; i++) {
             uint32_t now = ir_edges[i];
@@ -167,7 +188,7 @@ void handle_glove(const Sensors &s) {
 void hold_targets(const Sensors &s, float dt) {
     float ex = tgt.x - s.x, eh = wrap180(tgt.heading - s.heading);
     // No encoders: x is only an estimate, so standing still means v_sp 0 (tilt 0), not chasing the drifting x.
-    bool track_x = ENCODERS_FITTED || mode == MODE_MANUAL;
+    bool track_x = v_measured() || mode == MODE_MANUAL;
     tgt.v_sp = track_x ? clampf(POS_KP * ex, -MAX_SPEED_MPS, MAX_SPEED_MPS) : 0;
     tgt.yaw_sp = clampf(HEADING_KP * eh, -MAX_YAW_DPS, MAX_YAW_DPS);
     tgt.lean_extra = 0;
@@ -208,9 +229,9 @@ void dock_targets(const Sensors &s, float dt) {
 
 // ---------------------------------------------------------------- control
 void balance(const Sensors &s, float dt) {
-    // No encoders: s.v is estimated from our own motor command, so feeding it back locks the motors on. Hold tilt 0
+    // No measured speed: s.v is estimated from our own motor command, so feeding it back locks the motors on. Hold tilt 0
     // and move by leaning a little instead. ponytail: open-loop moves drift; fit encoders for a real speed loop.
-    float lean_sp = ENCODERS_FITTED ? speed_pid.update(tgt.v_sp - s.v, 0, dt) : tgt.v_sp * LEAN_PER_MPS;
+    float lean_sp = v_measured() ? speed_pid.update(tgt.v_sp - s.v, 0, dt) : tgt.v_sp * LEAN_PER_MPS;
     lean_sp = clampf(lean_sp, -tn.max_lean, tn.max_lean) + tgt.lean_extra;
     float u = angle_pid.update(s.tilt - lean_sp, s.imu.pitch_dps, dt);
     float turn = tn.yaw_kp * (tgt.yaw_sp - s.imu.yaw_dps);
@@ -240,7 +261,7 @@ void apply_tuning() {
 
 void step(float dt) {
     apply_tuning();
-    Sensors s;
+    Sensors s = {};
     sense(s, dt);
 
     portENTER_CRITICAL(&mux);
@@ -285,6 +306,7 @@ void step(float dt) {
 
     RobotDebug d = {(uint8_t)mode, bench, s.imu_ok, s.contact, s.charging, dock_armed, s.tilt, s.imu.accel_pitch,
                     s.imu.pitch_dps, s.imu.yaw_dps, s.heading, s.x, s.v, s.vbat_fast, s.vbat_slow, drive_cmd(),
+                    s.emf.emf_l, s.emf.emf_r, s.i_l, s.i_r, s.torque,
                     {s.imu.accel_raw[0], s.imu.accel_raw[1], s.imu.accel_raw[2]},
                     {s.imu.gyro_dps[0], s.imu.gyro_dps[1], s.imu.gyro_dps[2]},
                     {s.ir_window[0], s.ir_window[1], s.ir_window[2]}, late_loops};

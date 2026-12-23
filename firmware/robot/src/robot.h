@@ -8,6 +8,9 @@ struct RobotDebug {
     bool bench, imu_ok, contact, charging, dock_armed;
     float tilt, accel_pitch, pitch_dps, yaw_dps, heading, x, v, vbat_fast, vbat_slow;
     float u;                 // mean motor command applied, -1..1
+    float emf_l, emf_r;      // back-EMF, V (0 when EMF_FITTED is false)
+    float i_l, i_r;          // motor current from (V - emf) / R, A
+    float torque;            // both wheels, Kt * I, N m
     int16_t accel_raw[3];
     float gyro_dps[3];
     uint16_t ir_window[3];   // edges per receiver in the last IR window
@@ -21,6 +24,8 @@ struct Tuning {
     float trim, max_lean;   // degrees
     float deadband, v_max, yaw_kp;
     float alpha;            // complementary filter gyro weight (FILTER_ALPHA)
+    float ke, rm, vd;       // back-EMF V/(m/s), winding ohm, body diode V
+    float vloop;            // 1 = speed loop on the back-EMF speed, 0 = hold tilt only
 };
 
 void robot_begin();              // starts the control task; call after imu_begin, drive_begin, link_begin

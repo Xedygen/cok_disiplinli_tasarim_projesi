@@ -6,9 +6,20 @@
 // ---- pins (ESP32-S3 N8R2; avoids strapping 0/3/45/46, USB 19/20, flash 26-32, UART0 43/44) ----
 constexpr int PIN_SDA = 8, PIN_SCL = 9;                       // MPU6050
 constexpr int PIN_PWMA = 4, PIN_AIN1 = 5, PIN_AIN2 = 6;       // TB6612 A = left motor
-constexpr int PIN_PWMB = 7, PIN_BIN1 = 15, PIN_BIN2 = 16;     // TB6612 B = right motor
+constexpr int PIN_PWMB = 18, PIN_BIN1 = 15, PIN_BIN2 = 16;    // TB6612 B = right motor (PWMB moved off GPIO7)
 constexpr int PIN_STBY = 17;
 constexpr bool ENCODERS_FITTED = false;                       // breadboard build has none; speed is estimated instead
+// Back-EMF sense: each motor terminal -> 47k -> pin -> 10k -> GND. ADC1 only (ADC2 is unusable with Wi-Fi).
+constexpr bool EMF_FITTED = true;
+constexpr int PIN_EMF_AO1 = 2, PIN_EMF_AO2 = 3, PIN_EMF_BO1 = 7, PIN_EMF_BO2 = 10;
+constexpr float EMF_DIVIDER = (47.0f + 10.0f) / 10.0f;
+constexpr int EMF_EVERY_LOOPS = 2;                            // measure at 100 Hz
+constexpr uint32_t EMF_SETTLE_US = 300;                       // coast this long first: winding current dies out
+constexpr int EMF_SAMPLES = 3;                                // ADC reads averaged per pin
+constexpr float EMF_TAU_S = 0.03f;                            // speed estimate lowpass
+constexpr float MOTOR_KE = 8.0f;                              // back-EMF per wheel speed, V/(m/s); calibrate
+constexpr float MOTOR_R_OHM = 10.0f;                          // winding resistance; measure with a meter
+constexpr float EMF_DIODE_V = 0.4f;                           // TB6612 body diode drop holding the low terminal
 constexpr int PIN_ENC_L = 10, PIN_ENC_R = 11;                 // LM393 slot sensors, digital out (when fitted)
 constexpr int PIN_IR_L = 12, PIN_IR_C = 13, PIN_IR_R = 14;    // 38 kHz receivers, low while carrier is seen
 constexpr int PIN_DOCK = 21;                                  // detect pad, pulled up, low when touching the station
@@ -113,5 +124,5 @@ constexpr float VBAT_TAU_SLOW_S = 5.0f;                       // filter for batt
 
 // ---- serial bench console ----
 constexpr float BENCH_MAX_CMD = 0.4f;                         // motor test command limit (of the capped duty)
-constexpr uint32_t BENCH_MAX_MS = 3000;                       // motor test stops by itself after this
+constexpr uint32_t BENCH_MAX_MS = 10000;                      // motor test stops by itself after this
 constexpr uint32_t BENCH_STREAM_S = 10, BENCH_STREAM_MAX_S = 60;

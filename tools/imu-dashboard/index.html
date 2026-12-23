@@ -20,7 +20,7 @@
            background:#242a33; color:var(--fg); cursor:pointer; width:100%; margin-top:6px; }
   button:hover { background:#2d3540; }
   #kill { background:var(--red); border-color:var(--red); font-weight:700; font-size:18px; padding:14px; }
-  #charts { display:grid; grid-template-rows:repeat(3,1fr); gap:10px; padding:0; background:none; }
+  #charts { display:grid; grid-template-rows:repeat(4,1fr); gap:10px; padding:0; background:none; }
   .chart { background:var(--panel); border-radius:8px; padding:8px; position:relative; min-height:0; }
   .chart canvas { width:100%; height:100%; display:block; }
   .legend { position:absolute; top:8px; left:12px; font-size:12px; }
@@ -73,6 +73,9 @@
     <i style="background:var(--b)"></i>yaw hızı °/s</div><canvas id="c2"></canvas></div>
   <div class="chart"><div class="legend"><i style="background:var(--c)"></i>motor komutu u (−1..1)
     <i style="background:var(--d)"></i>hız tahmini m/s</div><canvas id="c3"></canvas></div>
+  <div class="chart"><div class="legend"><i style="background:var(--a)"></i>EMF sol V
+    <i style="background:var(--b)"></i>EMF sağ V <i style="background:var(--c)"></i>akım sol A
+    <i style="background:var(--d)"></i>akım sağ A</div><canvas id="c4"></canvas></div>
 </section>
 
 <section>
@@ -80,6 +83,13 @@
   <div id="params">Robottan değerler bekleniyor…</div>
   <div class="row"><button id="reload">Robottan yenile</button><button id="copy">config.h satırları</button></div>
   <textarea id="cfg" readonly hidden></textarea>
+  <h2 style="margin-top:12px">Ke kalibrasyonu (tekerlekler havada)</h2>
+  <div class="row"><button id="keL">Sol 10 s çevir</button><button id="keR">Sağ 10 s çevir</button></div>
+  <div class="p" style="margin-top:6px"><label>tur</label><input id="turns" type="number" step="any"
+    placeholder="10 s'de sayılan tur"><span></span>
+    <label>çap mm</label><input id="dia" type="number" value="65" step="any"><span></span></div>
+  <div id="keOut" style="color:var(--dim)">Tekerleğe bir işaret koyun, çevirin, turları sayın (video çekmek kolay).</div>
+  <button id="keSet" disabled>Ke'yi robota gönder</button>
   <h2 style="margin-top:12px">Konsol</h2>
   <input id="cmd" placeholder="komut, ör. status, tune, help (Enter)">
   <div id="log"></div>
@@ -89,12 +99,13 @@
 const MODES = ["IDLE", "BALANCING", "MANUAL", "DOCKING", "DOCKED", "FAULT"];
 const CONFIG = { kp:"ANGLE_KP", ki:"ANGLE_KI", kd:"ANGLE_KD", skp:"SPEED_KP", ski:"SPEED_KI",
   trim:"BALANCE_TRIM_DEG", maxlean:"MAX_LEAN_DEG", deadband:"MOTOR_DEADBAND", vmax:"MOTOR_V_MAX",
-  yawkp:"YAW_RATE_KP", alpha:"FILTER_ALPHA" };
+  yawkp:"YAW_RATE_KP", alpha:"FILTER_ALPHA", ke:"MOTOR_KE", rm:"MOTOR_R_OHM", vd:"EMF_DIODE_V" };
 const N = 500;                                 // 10 s at 50 Hz
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const $ = id => document.getElementById(id);
 
-const series = { tilt:[], acc:[], filt:[], pdps:[], ydps:[], u:[], v:[] };
+const series = { tilt:[], acc:[], filt:[], pdps:[], ydps:[], u:[], v:[], el:[], er:[], il:[], ir:[] };
+let keRun = null, keValue = null;   // {side, t0, sum, n} while a calibration spin records
 let last = null, lastAt = 0, count = 0, hz = 0, trim = 0, tune = [];
 
 function log(text) {
@@ -117,6 +128,12 @@ function onImu(d) {
   last = d; lastAt = performance.now(); count++;
   push("tilt", d.tilt); push("acc", d.accel_pitch - trim); push("filt", d.pitch - trim);
   push("pdps", d.pitch_dps); push("ydps", d.yaw_dps); push("u", d.u); push("v", d.v);
+  if (d.emf) { push("el", d.emf[0]); push("er", d.emf[1]); push("il", d.i[0]); push("ir", d.i[1]); }
+  if (keRun) {
+    const age = performance.now() - keRun.t0;
+    if (age > 300 && age < 10000) { keRun.sum += Math.abs(d.emf[keRun.side]); keRun.n++; }
+    if (age >= 10300) { keRun.done = true; keUpdate(); }
+  }
 }
 
 function showTune(list) {
@@ -168,7 +185,9 @@ function kv() {
     ["filtreli açı", f(d.pitch) + "°"], ["ivmeölçer açısı", f(d.accel_pitch) + "°"],
     ["pitch hızı", f(d.pitch_dps) + " °/s"], ["yaw hızı", f(d.yaw_dps) + " °/s"], ["yön", f(d.heading, 1) + "°"],
     ["motor u", f(d.u, 3)], ["hız tahmini", f(d.v, 3) + " m/s"], ["konum tahmini", f(d.x, 3) + " m"],
-    ["VBAT", f(d.vbat) + " V"], ["ivme ham X/Y/Z", d.acc.join(" ")],
+    ["VBAT", f(d.vbat) + " V"],
+    ...(d.emf ? [["EMF sol / sağ", f(d.emf[0]) + " / " + f(d.emf[1]) + " V"],
+                 ["akım sol / sağ", f(d.i[0]) + " / " + f(d.i[1]) + " A"], ["tork", f(d.torque, 4) + " N·m"]] : []), ["ivme ham X/Y/Z", d.acc.join(" ")],
     ["gyro X/Y/Z °/s", d.gyro.map(g => f(g, 1)).join(" ")], ["geç döngü", d.late],
   ];
   $("kv").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
@@ -203,6 +222,7 @@ function draw(id, lines, fixed) {
   draw("c1", [["acc", "--b"], ["filt", "--c"], ["tilt", "--a"]], 3);
   draw("c2", [["pdps", "--a"], ["ydps", "--b"]], 10);
   draw("c3", [["u", "--c"], ["v", "--d"]], 0.2);
+  draw("c4", [["el", "--a"], ["er", "--b"], ["il", "--c"], ["ir", "--d"]], 0.5);
   requestAnimationFrame(frame);
 })();
 
@@ -215,6 +235,26 @@ $("copy").onclick = () => {
   ta.value = tune.map(p => `constexpr float ${CONFIG[p.n] || p.n} = ${p.v}f;`).join("\n");
   ta.select();
 };
+function keSpin(side) {
+  send("bench");
+  setTimeout(() => send(`motor ${side ? "r" : "l"} 30 10000`), 200);
+  keRun = { side, t0: performance.now() + 200, sum: 0, n: 0, done: false };
+  keValue = null; $("keSet").disabled = true;
+  $("keOut").textContent = "Dönüyor, turları sayın…";
+}
+function keUpdate() {
+  if (!keRun || !keRun.done) return;
+  const emf = keRun.sum / Math.max(keRun.n, 1), turns = +$("turns").value, d = +$("dia").value / 1000;
+  if (!(turns > 0 && d > 0)) { $("keOut").textContent = `Ortalama EMF ${emf.toFixed(2)} V. Tur sayısını girin.`; return; }
+  const v = turns * Math.PI * d / 10;
+  keValue = emf / v;
+  $("keOut").textContent = `EMF ${emf.toFixed(2)} V, hız ${v.toFixed(3)} m/s → Ke = ${keValue.toFixed(2)} V/(m/s)`;
+  $("keSet").disabled = !(keValue > 0.5 && keValue < 40);
+}
+$("keL").onclick = () => keSpin(0);
+$("keR").onclick = () => keSpin(1);
+$("turns").oninput = $("dia").oninput = keUpdate;
+$("keSet").onclick = () => { if (keValue) { send(`set ke ${keValue.toFixed(3)}`); setTimeout(() => send("tunejson"), 250); } };
 $("cmd").onkeydown = e => {
   if (e.key !== "Enter" || !e.target.value.trim()) return;
   log("> " + e.target.value); send(e.target.value.trim()); e.target.value = "";

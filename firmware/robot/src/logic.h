@@ -148,6 +148,15 @@ inline float motor_duty(float cmd, float vbat, float v_max, float deadband) {
     return copysignf(mag * cap, cmd);
 }
 
+// Back-EMF across a floating motor from its two terminal voltages, each divided to GND (the ADC reads a negative
+// terminal as 0). Slow: they sit at +-emf/2. Faster: the low one is held at -vd by the driver's body diode.
+// Sign: positive when terminal a is the higher one.
+inline float motor_emf(float a, float b, float vd) {
+    float pos = a > b ? a : b;
+    float mag = pos + (pos < vd ? pos : vd);
+    return a >= b ? mag : -mag;
+}
+
 inline float wrap180(float deg) {
     while (deg > 180) deg -= 360;
     while (deg < -180) deg += 360;

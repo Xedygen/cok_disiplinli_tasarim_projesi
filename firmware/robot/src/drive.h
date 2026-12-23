@@ -15,3 +15,11 @@ float drive_right_m();
 
 // Mean of the last applied left/right command, 0 after drive_off. Control task only.
 float drive_cmd();
+
+// Back-EMF sense (EMF_FITTED): floats both motors for ~EMF_SETTLE_US + 12 ADC reads (~0.5 ms), then restores them.
+// Signs follow the command: positive = the way a positive command turns the wheel. Control task only.
+struct DriveEmf {
+    float emf_l, emf_r;   // V
+    float v_l, v_r;       // applied average motor voltage just before (duty * vbat), V
+};
+void drive_emf(DriveEmf &e, float diode_v);

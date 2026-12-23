@@ -19,6 +19,11 @@ int main() {
     f.update(before, 100, 0.01f);
     assert(f.angle > before + 0.9f);                      // follows the gyro short-term
 
+    assert(near(motor_emf(0.1f, 0, 0.4f), 0.2f));          // slow: +-emf/2, low side reads 0
+    assert(near(motor_emf(5, 0, 0.4f), 5.4f));             // fast: low side held at -vd
+    assert(near(motor_emf(0, 3, 0.4f), -3.4f));            // reverse
+    assert(near(motor_emf(0.4f, 0, 0.4f), 0.8f));          // continuous at the knee
+
     SeqFilter s;
     assert(s.accept(5, 0, 1000) && !s.accept(5, 3, 1000) && !s.accept(5, 6, 1000));   // resends dropped
     assert(s.accept(6, 10, 1000) && s.accept(5, 20, 1000));

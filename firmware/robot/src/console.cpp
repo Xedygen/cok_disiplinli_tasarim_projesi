@@ -112,9 +112,13 @@ const Param PARAMS[] = {
     {"trim", &Tuning::trim, -20, 20, "balance point, deg (BALANCE_TRIM_DEG)"},
     {"maxlean", &Tuning::max_lean, 0, 20, "speed loop lean limit, deg (MAX_LEAN_DEG)"},
     {"deadband", &Tuning::deadband, 0, 0.3f, "duty kick past gearbox stiction (MOTOR_DEADBAND)"},
-    {"vmax", &Tuning::v_max, 1, 9, "motor voltage cap, V (MOTOR_V_MAX); 6 V motors, keep bursts short"},
+    {"vmax", &Tuning::v_max, 1, 13, "motor voltage cap, V (MOTOR_V_MAX); 6 V motors: keep at 6"},
     {"yawkp", &Tuning::yaw_kp, 0, 0.1f, "turn rate P (YAW_RATE_KP)"},
     {"alpha", &Tuning::alpha, 0.5f, 0.999f, "complementary filter gyro weight (FILTER_ALPHA)"},
+    {"ke", &Tuning::ke, 0.5f, 40, "back-EMF per wheel speed, V/(m/s) (MOTOR_KE)"},
+    {"rm", &Tuning::rm, 0.5f, 100, "motor winding resistance, ohm (MOTOR_R_OHM)"},
+    {"vd", &Tuning::vd, 0, 1, "driver body diode drop, V (EMF_DIODE_V)"},
+    {"vloop", &Tuning::vloop, 0, 1, "1 = speed loop on back-EMF speed, 0 = tilt only"},
 };
 
 void show_tuning() {
@@ -212,13 +216,13 @@ void poll_dashboard() {
 
 void stream_dashboard() {
     RobotDebug d = robot_debug();
-    char buf[400];
+    char buf[512];
     int n = snprintf(buf, sizeof buf,
                      "{\"imu\":1,\"t\":%lu,\"mode\":%u,\"bench\":%d,\"ok\":%d,\"tilt\":%.3f,\"pitch\":%.3f,"
                      "\"accel_pitch\":%.3f,\"pitch_dps\":%.3f,\"yaw_dps\":%.3f,\"heading\":%.2f,\"u\":%.4f,"
-                     "\"v\":%.3f,\"x\":%.3f,\"vbat\":%.2f,\"acc\":[%d,%d,%d],\"gyro\":[%.2f,%.2f,%.2f],\"late\":%u}",
+                     "\"v\":%.3f,\"x\":%.3f,\"vbat\":%.2f,\"emf\":[%.3f,%.3f],\"i\":[%.3f,%.3f],\"torque\":%.4f,\"acc\":[%d,%d,%d],\"gyro\":[%.2f,%.2f,%.2f],\"late\":%u}",
                      (unsigned long)millis(), d.mode, d.bench, d.imu_ok, d.tilt, d.tilt + robot_tuning().trim,
-                     d.accel_pitch, d.pitch_dps, d.yaw_dps, d.heading, d.u, d.v, d.x, d.vbat_fast, d.accel_raw[0],
+                     d.accel_pitch, d.pitch_dps, d.yaw_dps, d.heading, d.u, d.v, d.x, d.vbat_fast, d.emf_l, d.emf_r, d.i_l, d.i_r, d.torque, d.accel_raw[0],
                      d.accel_raw[1], d.accel_raw[2], d.gyro_dps[0], d.gyro_dps[1], d.gyro_dps[2], d.late_loops);
     if (n > 0 && n < (int)sizeof buf) link_reply(buf, n);
 }
