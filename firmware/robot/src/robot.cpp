@@ -30,6 +30,7 @@ int bench_side = 0;
 float bench_cmd = 0;
 uint32_t bench_until = 0;
 bool cal_req = false;
+volatile uint32_t loop_beat_ms = 0;   // watched by the console task: a stalled loop leaves the PWM on
 Tuning tune = {ANGLE_KP,         ANGLE_KI,     ANGLE_KD,       SPEED_KP,    SPEED_KI,
                BALANCE_TRIM_DEG, MAX_LEAN_DEG, MOTOR_DEADBAND, MOTOR_V_MAX, YAW_RATE_KP, FILTER_ALPHA,
                MOTOR_KE,         MOTOR_R_OHM,  EMF_DIODE_V,    0};
@@ -270,6 +271,7 @@ void step(float dt) {
     portEXIT_CRITICAL(&mux);
     if (bench && cal) {
         drive_off();
+        loop_beat_ms = 0;                                        // pause the stall watchdog: motors are off
         imu_calibrate();                                         // blocks ~5 s; motors are off in bench mode
     }
 
@@ -328,6 +330,7 @@ void control_task(void *) {
         prev = now;
         if (dt > 1.5f * DT) late_loops++;
         step(clampf(dt, 0.5f * DT, 4 * DT));
+        loop_beat_ms = millis();
         vTaskDelayUntil(&wake, period);
     }
 }
@@ -344,6 +347,8 @@ void robot_begin() {
     analogSetPinAttenuation(PIN_VBAT, ADC_11db);
     xTaskCreatePinnedToCore(control_task, "control", 4096, nullptr, configMAX_PRIORITIES - 2, nullptr, 1);
 }
+
+uint32_t robot_loop_beat_ms() { return loop_beat_ms; }
 
 Telemetry robot_telemetry() {
     portENTER_CRITICAL(&mux);

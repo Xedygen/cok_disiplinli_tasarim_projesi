@@ -261,6 +261,8 @@ void watch(uint32_t now) {
     }
 }
 
+constexpr int32_t CONTROL_STALL_MS = 100;   // 20 missed loops at 200 Hz
+
 void console_task(void *) {
     uint32_t tele_next = millis(), dash_next = millis();
     for (;;) {
@@ -276,6 +278,14 @@ void console_task(void *) {
         if (stream != NONE) {
             if ((int32_t)(now - stream_until) >= 0) stream = NONE, Serial.println("stream done");
             else if ((int32_t)(now - stream_next) >= 0) stream_line(), stream_next = now + 100;
+        }
+        // The motor PWM keeps its last duty if the control loop hangs (seen: frozen IMU, wheels at full power).
+        uint32_t beat = robot_loop_beat_ms();
+        if (beat && (int32_t)(now - beat) > CONTROL_STALL_MS) {
+            digitalWrite(PIN_STBY, LOW);   // TB6612 outputs off at once, whatever the loop left in the PWM
+            Serial.printf("FATAL: control loop stalled %ld ms, motors cut, restarting\n", (long)(now - beat));
+            delay(20);
+            esp_restart();
         }
         watch(now);
         vTaskDelay(pdMS_TO_TICKS(10));

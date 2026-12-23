@@ -31,6 +31,7 @@ struct Tuning {
 void robot_begin();              // starts the control task; call after imu_begin, drive_begin, link_begin
 Telemetry robot_telemetry();     // thread-safe snapshot for the telemetry sender
 RobotDebug robot_debug();
+uint32_t robot_loop_beat_ms();   // millis() of the last finished control loop, 0 before the first
 
 // Bench mode: control logic stops, motors stay off except for a timed single-motor test. Refused while balancing
 // unless force (the remote kill switch: the robot falls over).
