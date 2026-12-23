@@ -22,7 +22,7 @@ ROBOT = ("192.168.4.1", 4211)
 LISTEN_PORT = 4210            # also receives the robot's 5 Hz broadcast telemetry
 KEEPALIVE_S = 1.0
 MAX_CMD_LEN = 90              # robot reads 95 bytes per datagram
-PAGE = (Path(__file__).parent / "index.html").read_bytes()
+PAGE = Path(__file__).parent / "index.html"   # re-read per request so page edits need no restart
 
 LOG_DIR = Path.home() / "cdtp-logs"   # not under /mnt/localdisk: the ntfs3 driver there has crashed on heavy writes
 JOIN_AFTER_S = 8.0                    # robot silent this long -> try nmcli con up
@@ -98,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
-            self.wfile.write(PAGE)
+            self.wfile.write(PAGE.read_bytes())
         elif self.path == "/events":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

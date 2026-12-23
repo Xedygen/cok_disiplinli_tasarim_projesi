@@ -195,7 +195,7 @@ function kv() {
     ["motor u", f(d.u, 3)], ["hız tahmini", f(d.v, 3) + " m/s"], ["konum tahmini", f(d.x, 3) + " m"],
     ["VBAT", f(d.vbat) + " V"],
     ...(d.emf ? [["EMF sol / sağ", f(d.emf[0]) + " / " + f(d.emf[1]) + " V"],
-                 ["akım sol / sağ", f(d.i[0]) + " / " + f(d.i[1]) + " A"], ["tork", f(d.torque, 4) + " N·m"]] : []), ["ivme ham X/Y/Z", d.acc.map(a => String(a).padStart(6)).join("")],
+                 ["akım sol / sağ", f(d.i[0]) + " / " + f(d.i[1]) + " A"], ["tork", f(d.torque, 4) + " N·m"]] : []), ["ivme ham X/Y/Z", d.acc.map(a => String(a).padStart(7)).join("")],
     ["gyro X/Y/Z °/s", d.gyro.map(g => f(g, 1, 6)).join("")], ["geç döngü", d.late],
   ];
   $("kv").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
