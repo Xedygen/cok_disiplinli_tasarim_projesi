@@ -2,6 +2,7 @@
 """Live IMU view and tuning for the robot, at http://localhost:8000.
 
 Join the robot's CDTP-Robot Wi-Fi, then run: python3 dashboard.py
+For a phone on the same Wi-Fi: python3 dashboard.py --lan, then open the printed address on the phone.
 Stdlib only. The robot streams IMU data at 50 Hz to whoever last sent it a command (UDP 4211); this script
 keeps that alive, relays packets to the browser over Server-Sent Events and forwards commands from the page.
 """
@@ -107,6 +108,8 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--lan", action="store_true",
+                    help="also serve on the robot Wi-Fi (for a phone); anyone on that Wi-Fi can then drive the motors")
     args = ap.parse_args()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -115,9 +118,20 @@ def main() -> None:
     Handler.sock = sock
     threading.Thread(target=udp_rx, args=(sock,), daemon=True).start()
     threading.Thread(target=keepalive, args=(sock,), daemon=True).start()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)   # localhost only: the page can drive motors
+    # Localhost by default: the page can drive motors. --lan adds nothing the robot's own UDP port doesn't already
+    # allow to someone on its (WPA2) Wi-Fi.
+    srv = ThreadingHTTPServer(("0.0.0.0" if args.lan else "127.0.0.1", args.port), Handler)
     srv.daemon_threads = True
     print(f"dashboard: http://localhost:{args.port}  (robot {ROBOT[0]}:{ROBOT[1]})")
+    if args.lan:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(ROBOT)          # no packet sent; picks the interface that reaches the robot
+            print(f"phone:     http://{probe.getsockname()[0]}:{args.port}")
+        except OSError:
+            print("phone:     not on the robot Wi-Fi yet; use this PC's 192.168.4.x address")
+        finally:
+            probe.close()
     srv.serve_forever()
 
 
