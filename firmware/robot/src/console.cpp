@@ -112,7 +112,7 @@ const Param PARAMS[] = {
     {"trim", &Tuning::trim, -20, 20, "balance point, deg (BALANCE_TRIM_DEG)"},
     {"maxlean", &Tuning::max_lean, 0, 20, "speed loop lean limit, deg (MAX_LEAN_DEG)"},
     {"deadband", &Tuning::deadband, 0, 0.3f, "duty kick past gearbox stiction (MOTOR_DEADBAND)"},
-    {"vmax", &Tuning::v_max, 1, 13, "motor voltage cap, V (MOTOR_V_MAX); 6 V motors: keep at 6"},
+    {"vmax", &Tuning::v_max, 1, 13, "motor voltage cap, V (MOTOR_V_MAX); 12 V motors"},
     {"yawkp", &Tuning::yaw_kp, 0, 0.1f, "turn rate P (YAW_RATE_KP)"},
     {"alpha", &Tuning::alpha, 0.5f, 0.999f, "complementary filter gyro weight (FILTER_ALPHA)"},
     {"ke", &Tuning::ke, 0.5f, 40, "back-EMF per wheel speed, V/(m/s) (MOTOR_KE)"},

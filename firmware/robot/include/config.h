@@ -6,11 +6,11 @@
 // ---- pins (ESP32-S3 N8R2; avoids strapping 0/3/45/46, USB 19/20, flash 26-32, UART0 43/44) ----
 constexpr int PIN_SDA = 8, PIN_SCL = 9;                       // MPU6050
 constexpr int PIN_PWMA = 4, PIN_AIN1 = 5, PIN_AIN2 = 6;       // TB6612 A = left motor
-constexpr int PIN_PWMB = 18, PIN_BIN1 = 15, PIN_BIN2 = 16;    // TB6612 B = right motor (PWMB moved off GPIO7)
+constexpr int PIN_PWMB = 7, PIN_BIN1 = 15, PIN_BIN2 = 16;     // TB6612 B = right motor (back-EMF build: PWMB -> 18)
 constexpr int PIN_STBY = 17;
 constexpr bool ENCODERS_FITTED = false;                       // breadboard build has none; speed is estimated instead
 // Back-EMF sense: each motor terminal -> 47k -> pin -> 10k -> GND. ADC1 only (ADC2 is unusable with Wi-Fi).
-constexpr bool EMF_FITTED = true;
+constexpr bool EMF_FITTED = false;  // on hold: needs PWMB on GPIO18 and the 4 dividers wired
 constexpr int PIN_EMF_AO1 = 2, PIN_EMF_AO2 = 3, PIN_EMF_BO1 = 7, PIN_EMF_BO2 = 10;
 constexpr float EMF_DIVIDER = (47.0f + 10.0f) / 10.0f;
 constexpr int EMF_EVERY_LOOPS = 2;                            // measure at 100 Hz
@@ -59,8 +59,8 @@ constexpr float WHEEL_MPS_AT_FULL_CMD = 0.65f;                 // TT 1:48 at MOT
 constexpr float MOTOR_TAU_S = 0.1f;                            // motor + wheel spin-up time constant
 constexpr float LEAN_PER_MPS = 8.0f;                           // no encoders: speed setpoint -> lean, deg per m/s
 
-// ---- motors: 6 V TT motors on a 3S pack, so the duty is capped by measured battery voltage ----
-constexpr float MOTOR_V_MAX = 6.0f;                           // motor rating; 7.0 max if recovery lacks torque
+// ---- motors: 12 V gear motors on a 3S pack; duty is capped by measured battery voltage ----
+constexpr float MOTOR_V_MAX = 12.0f;                          // motor rating (was 6 for the TT motors)
 constexpr uint32_t PWM_HZ = 20000;
 constexpr int PWM_BITS = 10;
 constexpr float MOTOR_DEADBAND = 0.02f;                       // duty below which the gearbox does not move

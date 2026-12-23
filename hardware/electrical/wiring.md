@@ -20,17 +20,17 @@ green = encoders, blue = I2C, white = balance lead, purple = IR receivers.
 | buck_5v | orange | LM2596 OUT (set to 5.0 V) | ESP32-S3 5V pin | 5 V logic supply |
 | motor_left | black | Left TT motor | TB6612 A01 / A02 | motor pair |
 | motor_right | black | Right TT motor | TB6612 B01 / B02 | motor pair |
-| encoder_left | green | Left slot sensor (VCC, GND, DO) | not fitted (GPIO10 is now EMF BO2) | encoder |
+| encoder_left | green | Left slot sensor (VCC, GND, DO) | not fitted | encoder |
 | encoder_right | green | Right slot sensor (VCC, GND, DO) | ESP32 3V3, GND, GPIO11 | encoder |
 | dock_plus | red | Bumper pad +V (left) | Charger IN+ (through Schottky) | station DC |
 | dock_gnd | black | Bumper pad GND (right) | Charger IN- | station GND |
 | dock_detect | yellow | Bumper pad detect (centre) | ESP32 GPIO21 (pull-up) | low = docked |
 | charger_out | red | Charger OUT | BMS P+ / P- | 12.6 V CC/CV charge |
-| back_emf | white | 4 x divider: TB6612 AO1/AO2/BO1/BO2 ─47k─► pin ─10k─► GND | ESP32 GPIO2, GPIO3, GPIO7, GPIO10 | wheel speed from back-EMF |
+| back_emf | white | 4 x divider: TB6612 AO1/AO2/BO1/BO2 ─47k─► pin ─10k─► GND | ESP32 GPIO2, GPIO3, GPIO7, GPIO10 | PLANNED, not wired: needs PWMB moved to GPIO18 first |
 | ir_receivers | purple | 3 x VS1838B (VCC, GND, OUT) | ESP32 3V3, GND, GPIO12/13/14 | 38 kHz beacon |
 | charge_led | red | Charge LED (5 mm) | Charger STAT (hardware, R-C-6) | indicator |
 | i2c_mpu | blue | MPU6050 VCC, GND, SDA, SCL | ESP32 3V3, GND, GPIO8, GPIO9 | I2C |
-| driver_ctrl | yellow | TB6612 PWMA AIN1 AIN2 PWMB BIN1 BIN2 STBY VCC | ESP32 GPIO4/5/6, PWMB GPIO18, 15/16/17, 3V3 | motor control |
+| driver_ctrl | yellow | TB6612 PWMA AIN1 AIN2 PWMB BIN1 BIN2 STBY VCC | ESP32 GPIO4-7, 15-17, 3V3 | motor control |
 | vbat_sense | orange | 12.6 V bus (100k/22k divider) | ESP32 GPIO1 | battery voltage |
 
 ## Power path
