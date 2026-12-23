@@ -11,6 +11,9 @@
 #include "link.h"
 #include "robot.h"
 
+int g_reset_reason = 0;      // also streamed to the dashboard, so a reset on battery shows up in its log
+uint32_t g_brownouts = 0;
+
 namespace {
 int missing = 0;   // self-check problems found at boot
 
@@ -27,6 +30,8 @@ void report_reset() {
     uint32_t brownouts = p.getUInt("brownout", 0) + (r == ESP_RST_BROWNOUT);
     if (r == ESP_RST_BROWNOUT) p.putUInt("brownout", brownouts);
     p.end();
+    g_reset_reason = (int)r;
+    g_brownouts = brownouts;
     Serial.printf("robot: reset reason %d%s, brownout resets so far %lu\n", (int)r,
                   r == ESP_RST_BROWNOUT ? " (BROWNOUT: supply sagged)" : "", (unsigned long)brownouts);
 }

@@ -5,10 +5,13 @@ Join the robot's CDTP-Robot Wi-Fi, then run: python3 dashboard.py
 For a phone on the same Wi-Fi: python3 dashboard.py --lan, then open the printed address on the phone.
 Stdlib only. The robot streams IMU data at 50 Hz to whoever last sent it a command (UDP 4211); this script
 keeps that alive, relays packets to the browser over Server-Sent Events and forwards commands from the page.
+Every packet and command is appended to ~/cdtp-logs/robot-YYYYMMDD.jsonl (one JSON object per line, "pc_t" = PC time).
+--join puts this PC back on CDTP-Robot whenever the robot goes quiet (it falls back to other networks on its own).
 """
 import argparse
 import json
 import queue
+import subprocess
 import socket
 import threading
 import time
@@ -21,6 +24,9 @@ KEEPALIVE_S = 1.0
 MAX_CMD_LEN = 90              # robot reads 95 bytes per datagram
 PAGE = (Path(__file__).parent / "index.html").read_bytes()
 
+LOG_DIR = Path.home() / "cdtp-logs"   # not under /mnt/localdisk: the ntfs3 driver there has crashed on heavy writes
+JOIN_AFTER_S = 8.0                    # robot silent this long -> try nmcli con up
+
 clients: list[queue.Queue] = []
 clients_lock = threading.Lock()
 
@@ -32,15 +38,44 @@ def publish(msg: str) -> None:
                 q.put(msg)
 
 
+log_lock = threading.Lock()
+last_rx = 0.0
+
+
+def log(obj: dict) -> None:
+    now = time.time()
+    line = json.dumps({"pc_t": round(now, 3), **obj}) + "\n"
+    path = LOG_DIR / time.strftime("robot-%Y%m%d.jsonl", time.localtime(now))
+    with log_lock, open(path, "a") as f:   # reopen per line: survives rotation, ~50 lines/s is cheap
+        f.write(line)
+
+
 def udp_rx(sock: socket.socket) -> None:
+    global last_rx
     while True:
         data, addr = sock.recvfrom(2048)
+        last_rx = time.time()
         text = data.decode("utf-8", "replace")
         try:
-            json.loads(text)
+            obj = json.loads(text)
             publish(text)
         except ValueError:                # console reply text
-            publish(json.dumps({"reply": text}))
+            obj = {"reply": text}
+            publish(json.dumps(obj))
+        log(obj if isinstance(obj, dict) else {"data": obj})
+
+
+def auto_join() -> None:
+    while True:
+        time.sleep(2)
+        if time.time() - last_rx < JOIN_AFTER_S:
+            continue
+        try:
+            r = subprocess.run(["nmcli", "--wait", "10", "con", "up", "CDTP-Robot"], capture_output=True, timeout=15)
+            if r.returncode == 0:
+                log({"event": "joined CDTP-Robot"})
+        except (OSError, subprocess.TimeoutExpired):
+            pass                          # robot off or out of range: try again
 
 
 def keepalive(sock: socket.socket) -> None:
@@ -97,6 +132,7 @@ class Handler(BaseHTTPRequestHandler):
         cmd = self.rfile.read(min(n, 1024)).decode("utf-8", "replace").strip()
         if not cmd or len(cmd) > MAX_CMD_LEN or not cmd.isprintable():
             return self.send_error(400, "bad command")
+        log({"cmd": cmd})
         try:
             self.sock.sendto(cmd.encode(), ROBOT)
         except OSError as e:
@@ -110,7 +146,9 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--lan", action="store_true",
                     help="also serve on the robot Wi-Fi (for a phone); anyone on that Wi-Fi can then drive the motors")
+    ap.add_argument("--join", action="store_true", help="keep this PC on the CDTP-Robot Wi-Fi (nmcli)")
     args = ap.parse_args()
+    LOG_DIR.mkdir(exist_ok=True)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -118,11 +156,13 @@ def main() -> None:
     Handler.sock = sock
     threading.Thread(target=udp_rx, args=(sock,), daemon=True).start()
     threading.Thread(target=keepalive, args=(sock,), daemon=True).start()
+    if args.join:
+        threading.Thread(target=auto_join, daemon=True).start()
     # Localhost by default: the page can drive motors. --lan adds nothing the robot's own UDP port doesn't already
     # allow to someone on its (WPA2) Wi-Fi.
     srv = ThreadingHTTPServer(("0.0.0.0" if args.lan else "127.0.0.1", args.port), Handler)
     srv.daemon_threads = True
-    print(f"dashboard: http://localhost:{args.port}  (robot {ROBOT[0]}:{ROBOT[1]})")
+    print(f"dashboard: http://localhost:{args.port}  (robot {ROBOT[0]}:{ROBOT[1]})  log: {LOG_DIR}")
     if args.lan:
         probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:

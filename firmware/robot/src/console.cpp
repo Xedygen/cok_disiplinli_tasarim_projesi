@@ -7,6 +7,9 @@
 #include "link.h"
 #include "robot.h"
 
+extern int g_reset_reason;   // main.cpp
+extern uint32_t g_brownouts;
+
 namespace {
 const char *const MODE_NAMES[] = {"IDLE", "BALANCING", "MANUAL", "DOCKING", "DOCKED", "FAULT"};
 const char *mode_name(uint8_t m) { return m < 6 ? MODE_NAMES[m] : "?"; }
@@ -220,10 +223,10 @@ void stream_dashboard() {
     int n = snprintf(buf, sizeof buf,
                      "{\"imu\":1,\"t\":%lu,\"mode\":%u,\"bench\":%d,\"ok\":%d,\"tilt\":%.3f,\"pitch\":%.3f,"
                      "\"accel_pitch\":%.3f,\"pitch_dps\":%.3f,\"yaw_dps\":%.3f,\"heading\":%.2f,\"u\":%.4f,"
-                     "\"v\":%.3f,\"x\":%.3f,\"vbat\":%.2f,\"emf\":[%.3f,%.3f],\"i\":[%.3f,%.3f],\"torque\":%.4f,\"acc\":[%d,%d,%d],\"gyro\":[%.2f,%.2f,%.2f],\"late\":%u}",
+                     "\"v\":%.3f,\"x\":%.3f,\"vbat\":%.2f,\"emf\":[%.3f,%.3f],\"i\":[%.3f,%.3f],\"torque\":%.4f,\"acc\":[%d,%d,%d],\"gyro\":[%.2f,%.2f,%.2f],\"late\":%u,\"rst\":%d,\"bo\":%lu}",
                      (unsigned long)millis(), d.mode, d.bench, d.imu_ok, d.tilt, d.tilt + robot_tuning().trim,
                      d.accel_pitch, d.pitch_dps, d.yaw_dps, d.heading, d.u, d.v, d.x, d.vbat_fast, d.emf_l, d.emf_r, d.i_l, d.i_r, d.torque, d.accel_raw[0],
-                     d.accel_raw[1], d.accel_raw[2], d.gyro_dps[0], d.gyro_dps[1], d.gyro_dps[2], d.late_loops);
+                     d.accel_raw[1], d.accel_raw[2], d.gyro_dps[0], d.gyro_dps[1], d.gyro_dps[2], d.late_loops, g_reset_reason, (unsigned long)g_brownouts);
     if (n > 0 && n < (int)sizeof buf) link_reply(buf, n);
 }
 
