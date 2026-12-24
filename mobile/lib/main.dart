@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'evaluation.dart';
+import 'imu_control.dart';
 import 'marker_camera.dart';
 
 import 'package:share_plus/share_plus.dart';
@@ -465,6 +466,7 @@ class _MonitorPageState extends State<MonitorPage> {
                 ? ReportsPage(key: ValueKey(_saved), store: snap.data!)
                 : const Center(child: CircularProgressIndicator()),
           ),
+          ImuControlPage(active: _tab == 3),
         ],
       ),
     ),
@@ -481,6 +483,7 @@ class _MonitorPageState extends State<MonitorPage> {
           icon: Icon(Icons.list_alt),
           label: 'Reports',
         ),
+        const NavigationDestination(icon: Icon(Icons.tune), label: 'IMU'),
       ],
     ),
   );
