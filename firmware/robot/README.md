@@ -33,7 +33,7 @@ the ESP32): flash on USB power alone, unplug, then switch the battery on.
 |---|---|
 | `include/config.h` | pins, IMU orientation, every gain, limit and timeout |
 | `src/logic.h` | hardware-free pieces (tested): PID, filters, debounce, seq dedupe, step chaining, IR steering, arming, motor duty cap |
-| `src/imu.*` | MPU6050 driver, gyro calibration at boot with a stillness check, pitch/yaw |
+| `src/imu.*` | MPU6050 driver, gyro bias saved in NVS (calibrates at boot only if none saved) with a stillness check, pitch/yaw |
 | `src/drive.*` | TB6612FNG PWM and the slot encoders (debounced, direction from the command) |
 | `src/link.*` | SoftAP, ESP-NOW receive with dedupe, UDP telemetry |
 | `src/robot.*` | control task on core 1 at 200 Hz: modes, balance, motion, docking, bench motor tests |
@@ -89,7 +89,7 @@ supply; with it at 0 the firmware reads GPIO1, which floats when nothing is conn
 | `tune` / `tunejson` | live tuning values (table below), as text / as JSON with ranges |
 | `set <name> <value>` | change one of those at once, even while balancing. Lost on reboot: copy good values into `config.h` |
 | `kill` | motors off now and enter bench mode (the dashboard's DURDUR); `exit` resumes balancing |
-| `cal` | gyro calibration, keep still about 5 s. Only with motors off (`kill` or `bench` first) |
+| `cal` | gyro calibration, keep still about 5 s; a still result is saved and reused at every boot. Only with motors off (`kill` or `bench` first) |
 
 Any new line ends a running stream. The console also prints every mode change, a low-battery warning below 10.8 V
 every 10 s, and why the robot is not arming when it is held upright.
@@ -132,7 +132,7 @@ move `trim` by that much.
 ## Bring-up checklist (on a stand, wheels off the floor)
 
 1. Check that STBY (GPIO17) has a pull-down on the TB6612 board. Without one the motors can twitch during boot. Fit 10 k if not.
-2. Boot it still. The console prints `WHO_AM_I`, the gyro bias and the AP MAC. A "moved during calibration" warning means reboot it still.
+2. Boot it still. The console prints `WHO_AM_I`, the gyro bias and the AP MAC. On the first boot (no saved bias) it calibrates; a "moved during calibration" warning means run `bench` then `cal` with it still.
 3. `pins`: measure the pack with a meter and set `VBAT_SCALE` = meter / reading. Touch the dock pads: `TOUCH`. Charge: `CHARGING`.
 4. `imu`: lean forward. `accel_pitch` and `pitch` must rise together; otherwise fix `IMU_FWD_*`/`IMU_UP_*`. Pitch rising while the
    gyro stream on the axle axis is negative means flip `IMU_PITCH_GYRO_SIGN`. Turning left must give a positive yaw; else flip

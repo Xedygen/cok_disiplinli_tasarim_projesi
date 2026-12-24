@@ -1,3 +1,4 @@
+#include <Preferences.h>
 #include "imu.h"
 
 #include <Arduino.h>
@@ -76,7 +77,16 @@ bool imu_begin() {
           write_reg(REG_ACCEL_CONFIG, 0x08)))      // +-4 g
         return false;
     delay(100);
-    if (!imu_calibrate()) return false;
+    // The bias saved by the last good calibration is reused, so boot needs no 5 s still period. Clone bias drifts
+    // ~1 dps with temperature, which the complementary filter turns into ~0.25 deg of tilt; auto-trim absorbs that.
+    // Re-measure with `bench` then `cal`, robot still. ponytail: no drift check at boot; add one if tilt walks.
+    Preferences p;
+    p.begin("imu", true);
+    bool saved = p.getBytes("gyro_bias", gyro_bias, sizeof gyro_bias) == sizeof gyro_bias;
+    p.end();
+    if (saved) Serial.printf("imu: saved gyro bias %.2f %.2f %.2f dps (recalibrate: bench, cal)\n", gyro_bias[0],
+                             gyro_bias[1], gyro_bias[2]);
+    else if (!imu_calibrate()) return false;
     ready = true;
     return true;
 }
@@ -88,7 +98,14 @@ bool imu_calibrate() {
         if (spread <= IMU_CAL_MAX_SPREAD_DPS) break;
         Serial.printf("imu: moved during gyro calibration (spread %.1f dps), try %d/%d\n", spread, t, CAL_TRIES);
     }
-    if (spread > IMU_CAL_MAX_SPREAD_DPS) Serial.println("imu: WARNING gyro bias taken while moving; reboot still");
+    if (spread > IMU_CAL_MAX_SPREAD_DPS) {
+        Serial.println("imu: WARNING gyro bias taken while moving, not saved; run `cal` again still");
+    } else {
+        Preferences p;
+        p.begin("imu", false);
+        p.putBytes("gyro_bias", gyro_bias, sizeof gyro_bias);
+        p.end();
+    }
     Serial.printf("imu: gyro bias %.2f %.2f %.2f dps\n", gyro_bias[0], gyro_bias[1], gyro_bias[2]);
     return true;
 }

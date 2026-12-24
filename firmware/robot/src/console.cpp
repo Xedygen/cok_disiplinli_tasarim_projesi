@@ -46,7 +46,7 @@ void help() {
         "  tune              show the live tuning values\n"
         "  set <name> <v>    change one now (lost on reboot; copy good values into config.h)\n"
         "  kill              motors off now, even while balancing (bench mode; `exit` resumes)\n"
-        "  cal               bench: re-average the gyro bias, keep the robot still ~5 s\n"
+        "  cal               bench: re-average the gyro bias and save it, keep the robot still ~5 s\n"
         "  any new line stops a running stream");
 }
 
