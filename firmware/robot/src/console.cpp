@@ -1,6 +1,7 @@
 #include "console.h"
 
 #include <Arduino.h>
+#include <esp_task_wdt.h>
 
 #include "config.h"
 #include "drive.h"
@@ -267,7 +268,9 @@ constexpr int32_t CONTROL_STALL_MS = 100;   // 20 missed loops at 200 Hz
 
 void console_task(void *) {
     uint32_t tele_next = millis(), dash_next = millis();
+    esp_task_wdt_add(nullptr);   // hung here (seen on battery: Wi-Fi up, no replies) -> panic reset, motors off
     for (;;) {
+        esp_task_wdt_reset();
         uint32_t now = millis();
         if ((int32_t)(now - tele_next) >= 0) {
             link_send(robot_telemetry());
