@@ -19,7 +19,13 @@ cp include/secrets.h.example include/secrets.h   # set the SoftAP password (and 
 pio run                                          # build
 pio run -t upload -t monitor                     # flash + console, USB cable in the port labelled UART
 g++ -std=c++17 -Isrc test/test_logic.cpp -o /tmp/t && /tmp/t   # host tests for the control maths
+bash flash.sh [/dev/ttyACM0]                     # build + flash, then rejoin this PC to CDTP-Robot
 ```
+
+On this team's PC: build with `PLATFORMIO_BUILD_DIR=$HOME/.cache/cdtp-robot-build` (flash.sh does this), never inside
+`/mnt/localdisk` (its ntfs3 driver crashes on heavy writes). The board has a CH343 USB-UART, so it shows up as
+`/dev/ttyACM0` and Serial is UART0. **Never plug in USB while the robot runs on its 5 V battery supply** (it can burn
+the ESP32): flash on USB power alone, unplug, then switch the battery on.
 
 ## Layout
 
@@ -80,11 +86,48 @@ supply; with it at 0 the firmware reads GPIO1, which floats when nothing is conn
 | `enc [s]` | encoder ticks and metres per wheel |
 | `ir [s]` | IR edges per receiver in the 100 ms control window (seen at ≥ 20) |
 | `pins [s]` | dock contact, charging (contact + VBAT < 12.55 V), VBAT (fast and slow filter) |
-| `tune` | live tuning values: tilt PID, speed PI, trim, lean limit, deadband, yaw gain |
+| `tune` / `tunejson` | live tuning values (table below), as text / as JSON with ranges |
 | `set <name> <value>` | change one of those at once, even while balancing. Lost on reboot: copy good values into `config.h` |
+| `kill` | motors off now and enter bench mode (the dashboard's DURDUR); `exit` resumes balancing |
+| `cal` | gyro calibration, keep still about 5 s. Only with motors off (`kill` or `bench` first) |
 
 Any new line ends a running stream. The console also prints every mode change, a low-battery warning below 10.8 V
 every 10 s, and why the robot is not arming when it is held upright.
+
+## Tuning and the UDP console
+
+The same console runs over Wi-Fi: UDP text commands to `192.168.4.1:4211` (L2b in
+[interfaces.md](../../docs/interfaces.md)). The PC dashboard ([tools/imu-dashboard](../../tools/imu-dashboard/)) and the
+phone app's IMU tab use it. Live parameters (`PARAMS` in `src/console.cpp`, defaults in `include/config.h`):
+
+| Name | Range | What |
+|---|---|---|
+| `kp` `ki` `kd` | 0..0.5, 0..1, 0..0.05 | tilt PID. `ki` integral is capped at `ANGLE_I_MAX_CMD` of motor command |
+| `skp` `ski` | 0..50 | speed PI (only with a real speed measurement) |
+| `trim` | −20..20° | balance point (centre of mass), `BALANCE_TRIM_DEG`. The dashboard's "Ağırlık merkezi" sets it |
+| `maxlean` `deadband` `vmax` `yawkp` | | lean limit, motor stiction kick, motor voltage cap (12 V motors), turn rate P |
+| `alpha` | 0.5..0.9995 | complementary filter gyro weight while balancing (`FILTER_ALPHA_IDLE` when idle) |
+| `ke` `rm` `vd` `vloop` | | back-EMF speed estimate; `vloop` 1 = speed loop on that estimate |
+| `spdk` | 0..20 | **no encoders:** leans back by this many degrees per unit of mean motor command, so the robot stops running away |
+| `atrim` | 0..5 | **no encoders:** auto-trim rate. While balancing with no move command, the mean motor command slowly shifts the trim (clamped ±4°, shown as `at`) |
+
+`spdk` and `atrim` follow the approach of a working encoder-less robot from another group: speed is inferred from the
+mean motor command (`u_avg`, 1 s low-pass), not measured. Tuning hints: fast shaking → lower `kd`; slow swinging →
+raise `kd` toward 0.004-0.006; runs away → raise `spdk`; creeps one way → raise `ki` or `atrim`; `at` stuck at ±4° →
+move `trim` by that much.
+
+## Known issues
+
+- **Brownout and silent hang on battery under motor load** (2026-12). Several brownout resets are recorded (`bo` in the
+  dashboard stream). A crash record decoded to a LoadStoreError in `motor_duty` (drive.cpp): a constant read from flash
+  came back as an unrelated address. Supply droop under motor current corrupts flash/cache reads. On battery the radio
+  can still answer ping while the firmware is stuck, so "panel says no connection" with a working ping means this.
+  Software mitigation: the console task is on the task watchdog (5 s, panic → reset), so a hang reboots instead of
+  going silent. Real fix is hardware: separate/filter the ESP32 supply from the motor supply, star ground, bulk
+  capacitor at the TB6612. On hold until hardware changes are allowed again.
+- No wheel encoders are fitted yet; the balance loop runs tilt-only plus `spdk`/`atrim`. The IMU is an MPU6050 clone
+  (WHO_AM_I 0x70), accepted by the driver.
+- IR receivers and the battery divider may be missing on the bench build; boot prints which.
 
 ## Bring-up checklist (on a stand, wheels off the floor)
 

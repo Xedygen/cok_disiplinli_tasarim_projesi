@@ -51,6 +51,19 @@ Rules:
 - One JSON object per UDP datagram, using the field names above. The phone joins the SoftAP and listens on port 4210.
 - SoftAP channel must equal the ESP-NOW channel used by the glove.
 
+### L2b: command port (dashboard / phone IMU tab → robot)
+
+UDP to `192.168.4.1:4211`, one text command per datagram (bench console syntax, at most 90 bytes, e.g. `set kp 0.1`).
+
+- The robot remembers the sender's IP and port. For `DASH_TIMEOUT_MS` (3 s) after the last datagram it sends to that
+  sender: the console reply as plain text, a 50 Hz JSON frame with `"imu":1` (fields below), and a `{"crash":...}`
+  record at 1 Hz if one is saved. Clients send `hi` every second to keep the stream.
+- Only the **last** sender gets the stream. The PC dashboard and the phone IMU tab take it from each other.
+- `tunejson` replies `{"tune":[{"n","v","lo","hi","d"},...]}`: every live parameter with its range.
+- `imu` frame fields: `t, mode, bench, ok, tilt, pitch` (tilt + trim), `accel_pitch, pitch_dps, yaw_dps, heading, u`
+  (motor command −1..1), `v, x` (speed/position estimates), `vbat, emf[2], i[2], torque, acc[3], gyro[3], late`
+  (late control loops), `at` (auto-trim °), `rst` (reset reason), `bo` (brownouts since flash).
+
 ## L3: Station ↔ Robot (docking + energy)
 
 Version: 0.1 (draft)

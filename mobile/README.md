@@ -16,6 +16,15 @@ flutter run               # phone connected over USB with USB debugging on
 GRADLE_OPTS=-Xmx2g flutter build apk --debug   # build/app/outputs/flutter-apk/app-debug.apk
 ```
 
+Release APK to install by hand (arm64 only keeps it about 34 MB; the universal APK is about 97 MB):
+
+```bash
+flutter build apk --release --split-per-abi --target-platform android-arm64
+# build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+```
+
+Build from a clone under `~/`, not on `/mnt/localdisk` (that disk's ntfs3 driver crashes on heavy writes).
+
 With the robot: join the phone to Wi-Fi `CDTP-Robot` (Android warns it has no internet; stay connected), open the app,
 press Connect.
 
@@ -30,6 +39,7 @@ press Connect.
 | `lib/tracking.dart`     | Homography, pose, live motion state, run summary and final position, box-on-board, robot-at-station |
 | `lib/marker_camera.dart`| Camera preview, recording, ArUco detection on frames |
 | `lib/main.dart`         | UI: link banner, live tiles, task select, Start/End Test, verdict, reports (verify, share) |
+| `lib/imu_control.dart`  | **IMU** tab: phone port of `tools/imu-dashboard` (DURDUR, start balancing, gyro cal, centre-of-mass trim, live parameters, charts, console) over the L2b command port |
 | `android/.../MainActivity.kt` | `cdtp/wifi` channel: Wi-Fi multicast lock and binding the app to the no-internet robot network |
 | `test/*_test.dart`      | Tests for parsing, link gaps, evaluation, docking, hash chain, video hash, tracking |
 
@@ -69,6 +79,13 @@ clean takes several minutes.
 - **Phone placement:** on a stand, higher than the robot and looking down, within about 2 m, still when Start Test is
   pressed. The robot marker is on the robot's front face, so the phone must see the front for the whole run: ahead
   for forward/backward, front-left for a left turn, front-right for a right turn (docs/interfaces.md, L5).
+
+## IMU tab
+
+Same controls as the PC dashboard, in Turkish. It talks to `192.168.4.1:4211` (L2b in interfaces.md) from its own
+socket and sends `hi` every second **only while the tab is shown**, so leaving the tab lets the PC dashboard take the
+stream back. The robot streams to one client only, so do not run both at once. Not in the app yet: Ke calibration
+and "copy as config.h" (PC dashboard only).
 
 ## Tamper evidence
 
