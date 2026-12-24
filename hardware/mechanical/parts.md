@@ -46,7 +46,7 @@ Source: Robotus / Robot Sepeti listings (confirmed by the team, 2026-10-16).
 
 | Part | Assumed size | Notes |
 |---|---|---|
-| LM393 slot speed sensor (FC-03 type) | PCB 32 × 14 mm, opto 12.4 × 6.3 × 11 mm, 5 mm slot, one M3 hole 3 mm from the far end | Opto at the PCB's rear end, slot straddles the encoder disc rim |
+| AS5600 magnetic encoder module (×2) | PCB 23 × 23 × 1.6 mm, chip centred, 4 corner holes ~16 mm square (M3 passes), 7 through-holes: VCC OUT GND / DIR SCL SDA GPO | Chip 1.8 mm from a 6 × 2.5 mm diametric magnet on the wheel; wires soldered flat on the back, 2.5 mm standoffs |
 | VS1838B / TSOP38238 IR receiver | Ø7.6 body pocket | Three on the bumper |
 | ESP32-S3 N8R2, two USB-C | ~63 × 28 mm, 2 × 22 pins | Sits in female headers on the perfboard, USB toward the rear |
 | TB6612FNG module | ~20 × 15 mm | On the perfboard |

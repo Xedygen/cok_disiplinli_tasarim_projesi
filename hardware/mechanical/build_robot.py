@@ -53,6 +53,28 @@ HOOD_Y0, HOOD_Y1, HOOD_Z0, HOOD_Z1 = -58.0, 20.0, 24.0, 47.0
 HOOD_WHEEL_Y = -34.0                  # outer side only closes behind the wheel
 HOOD_SCREWS = [(-23.0, 49.5), (23.0, 49.5)]   # (y, z) M3 x 10 into the wall's outer face, clear of the disc slot
 
+# ---- wheel encoder: diametric magnet on the wheel's outer face, AS5600 on an arm from the hood top ----
+# (replaces the old slot disc + LM393; the frame keeps its disc slots, already printed)
+MAG_D, MAG_T = 6.2, 2.6               # pocket for a 6 x 2.5 mm diametric magnet
+CAP_R, CAP_T = 7.0, 3.5               # printed cap glued centred on the wheel hub's outer face
+CAP_X = WHEEL_IN + WHEEL_W            # 76: wheel outer face
+AS_PCB = (23.0, 23.0, 1.6)            # AS5600 module, chip centred, chip side toward the magnet
+AS_HOLE_S = 16.0                      # its 4 corner holes: ~16 mm square (measured off the product photo), M3 passes
+CHIP_H, AIR_GAP, WIRE_GAP = 1.5, 1.8, 2.5   # SOIC-8 height; magnet-chip gap (datasheet 0.5-3); jumper wires under the PCB
+PCB_X0 = CAP_X + CAP_T + AIR_GAP + CHIP_H   # 82.8: PCB chip side
+# The arm is part of the hood: a beam runs forward from the hood top, in front of the tyre, out past the wheel.
+# The sensor plate is a separate part screwed on top of the beam end (2 x M3 x 10, slotted along X to set the gap),
+# so the wheel comes off after 2 screws. The module hangs on 4 printed standoffs (M3 x 8 self-tapping) that leave
+# room for the jumper wires soldered flat on its back; they leave upward between the top standoffs.
+# In front of the tyre (not behind) so its weight moves the centre of mass forward.
+ARM_YI, ARM_YO, ARM_Z0, WEB_T = 36.0, 46.0, 43.0, 3.0   # beam y ARM_YI..ARM_YO (wheel radius 32.5), z ARM_Z0..top
+PLATE_X0 = PCB_X0 + AS_PCB[2] + WIRE_GAP                 # 86.9: plate inner face
+PLATE_T, PLATE_H = 3.5, 12.5                             # plate thickness; half size around the axle
+FOOT_X0, FOOT_T = 74.0, 3.0                              # foot on the beam top, z HOOD_Z1..+FOOT_T
+ARM_X1 = PLATE_X0 - 0.5                                  # beam end, 0.5 mm short of the plate
+BLOCK_Z0 = 37.0                                          # beam end thickened down for 10 mm of thread
+ARM_SCREWS_X = (77.5, 83.0)                              # at y = (ARM_YI + ARM_YO) / 2, slots +-1.5 mm in X
+
 # ---- decks ----
 DECK_X = 44.5                         # half width; side walls stay 1.5 mm inside the wheels
 SKIN = 2.0                            # hex-pattern wall thickness
@@ -159,7 +181,59 @@ def motor_hood():
     cuts += hex_cells("x", x1 - t, x1, HOOD_Y0 + t, HOOD_WHEEL_Y, HOOD_Z0, top_z)
     cuts += [cyl(M3_CLR / 2, 5, V(x0 - 1, y, z), V(1, 0, 0)) for y, z in HOOD_SCREWS]
     cuts.append(box(GB_X - 3.5, GB_X + 3.5, -55.0, -49.0, top_z - 1, HOOD_Z1 + 1))   # motor wires out the top
-    return cut_all(body, cuts)
+    return cut_all(body, cuts).fuse(encoder_arm()).removeSplitter()
+
+
+def encoder_arm():
+    """AS5600 beam of the right hood: the hood top carried forward, then out in front of the tyre (|y| > wheel
+    radius) past the wheel, thickened at the end where the sensor plate screws on."""
+    x0, ym = XO + 2.5, (ARM_YI + ARM_YO) / 2
+    body = box(x0, DECK_X, HOOD_Y1 - SKIN, ARM_YI, HOOD_Z1 - SKIN, HOOD_Z1).fuse(    # hood top carried forward
+        box(x0, ARM_X1, ARM_YI, ARM_YO, ARM_Z0, HOOD_Z1)).fuse(                     # beam in front of the tyre
+        box(DECK_X - SKIN, ARM_X1, ARM_YO - WEB_T, ARM_YO, HOOD_Z0, HOOD_Z1)).fuse( # web under the beam
+        box(FOOT_X0, ARM_X1, ARM_YI, ARM_YO, BLOCK_Z0, HOOD_Z1))                    # thread block
+    for x in ARM_SCREWS_X:                                                          # M3 self-tapping pilot
+        body = body.cut(cyl(1.3, 11.0, V(x, ym, HOOD_Z1 - 10.5), V(0, 0, 1)))
+    return body
+
+
+def encoder_plate():
+    """Right AS5600 plate (mirror for the left): faces the wheel outside it, foot on the beam end, 4 standoffs."""
+    x1, ym, zc = PLATE_X0 + PLATE_T, (ARM_YI + ARM_YO) / 2, AXLE_Z
+    top = HOOD_Z1 + FOOT_T
+    body = box(PLATE_X0, x1, -PLATE_H, PLATE_H, zc - PLATE_H, top).fuse(            # around the module
+        box(PLATE_X0, x1, PLATE_H, ARM_YO, BLOCK_Z0, top)).fuse(                    # forward to the beam
+        box(FOOT_X0, x1, ARM_YI, ARM_YO, HOOD_Z1, top))                             # foot on the beam top
+    h = AS_HOLE_S / 2
+    pcb_back = PCB_X0 + AS_PCB[2]
+    for dy in (-h, h):
+        for dz in (-h, h):
+            body = body.fuse(cyl(3.0, PLATE_X0 - pcb_back + 0.1, V(pcb_back, dy, zc + dz), V(1, 0, 0)))
+            body = body.cut(cyl(1.3, 20.0, V(pcb_back - 1, dy, zc + dz), V(1, 0, 0)))    # M3 self-tapping
+    for x in ARM_SCREWS_X:                                                          # slots: +-1.5 mm sets the gap
+        slot = box(x - 1.5, x + 1.5, ym - M3_CLR / 2, ym + M3_CLR / 2, HOOD_Z1 - 1, top + 1)
+        for e in (-1.5, 1.5):
+            slot = slot.fuse(cyl(M3_CLR / 2, FOOT_T + 2, V(x + e, ym, HOOD_Z1 - 1), V(0, 0, 1)))
+        body = body.cut(slot)
+    return body.removeSplitter()
+
+
+def magnet_cap():
+    """Cap glued on the wheel's outer face, magnet pocket open outward. Built at the origin, axis on X."""
+    return cyl(CAP_R, CAP_T, V(0, 0, 0), V(1, 0, 0)).cut(cyl(MAG_D / 2, MAG_T + 1, V(CAP_T - MAG_T, 0, 0), V(1, 0, 0)))
+
+
+def as5600(s):
+    """AS5600 module + magnet, reference only, for side s (+1 right)."""
+    pcb_x0 = PCB_X0
+    h = AS_PCB[0] / 2
+    pcb = box(pcb_x0, pcb_x0 + AS_PCB[2], -h, h, AXLE_Z - h, AXLE_Z + h)
+    chip = box(pcb_x0 - CHIP_H, pcb_x0, -2.5, 2.5, AXLE_Z - 2, AXLE_Z + 2)
+    mag = cyl(3.0, 2.5, V(CAP_X + CAP_T - 2.5, 0, AXLE_Z), V(1, 0, 0))
+    out = []
+    for k, sh, c in (("pcb", pcb, (0.1, 0.3, 0.7)), ("chip", chip, (0.1, 0.1, 0.1)), ("magnet", mag, (0.6, 0.6, 0.65))):
+        out.append((k, sh if s > 0 else sh.mirror(V(0, 0, 0), V(1, 0, 0)), c))
+    return out
 
 
 def encoder_disc():
@@ -360,22 +434,19 @@ def build():
     GREY, DARK, BLUE, YEL, GREEN, RED = (0.85,) * 3, (0.15,) * 3, (0.2, 0.4, 0.9), (0.95, 0.78, 0.0), (0.1, 0.5, 0.2), (0.8, 0.2, 0.2)
     add(layer1_frame(), "P_Layer1_Frame", GREY)
     for s, n in ((1, "R"), (-1, "L")):
-        d = encoder_disc()                         # built with the hub toward +X, plate face at x = 0
-        if s > 0:
-            d.rotate(V(0, 0, 0), V(0, 0, 1), 180)  # hub must point away from the gearbox
-        d.translate(V(s * (DISC_X + DISC_T / 2), 0, AXLE_Z))
-        add(d, "P_EncoderDisc_" + n, DARK)
-        sp = encoder_spacer()
-        sp.translate(V(s * DISC_X, ENC_HOLE_Y, ENC_PCB_TOP))
-        add(sp, "P_EncoderSpacer_" + n, GREY)
         add(tt_motor(s), "R_Motor_" + n, YEL)
         w = cyl(WHEEL_D / 2, WHEEL_W, V(s * WHEEL_IN, 0, AXLE_Z), V(s, 0, 0))
         add(w, "R_Wheel_" + n, (0.05, 0.05, 0.05), 35)
-        sensor = slot_sensor() if s > 0 else [(k, sh.mirror(V(0, 0, 0), V(1, 0, 0)), c) for k, sh, c in slot_sensor()]
-        add_parts("R_SlotSensor_" + n, placed(sensor, at=V(s * DISC_X, 0, ENC_PCB_TOP)))   # pins point outward
+        cap = magnet_cap()
+        cap.translate(V(CAP_X, 0, AXLE_Z))
+        add(cap if s > 0 else cap.mirror(V(0, 0, 0), V(1, 0, 0)), "P_MagnetCap_" + n, RED)
+        add_parts("R_AS5600_" + n, as5600(s))
     hood = motor_hood()
     add(hood, "P_MotorHood_R", GREY)
     add(hood.mirror(V(0, 0, 0), V(1, 0, 0)), "P_MotorHood_L", GREY)
+    plate = encoder_plate()
+    add(plate, "P_EncoderPlate_R", GREY)
+    add(plate.mirror(V(0, 0, 0), V(1, 0, 0)), "P_EncoderPlate_L", GREY)
     add(box(-BAT[0] / 2, BAT[0] / 2, -BAT[1] / 2, BAT[1] / 2, AXLE_Z - BAT[2] / 2, AXLE_Z + BAT[2] / 2),
         "R_Battery", BLUE, 30)
     add(layer2_deck(), "P_Layer2_PowerDeck", GREY)

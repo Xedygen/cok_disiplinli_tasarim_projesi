@@ -33,8 +33,13 @@ FreeCAD cannot read `/mnt`; `tt-motor.step` also goes in the top folder), then i
 Bottom to top, all centred over the axle:
 
 1. **Layer 1 frame**: the battery lies on its side between two 13 mm walls. Each TT motor bolts to a wall's outer face. An
-   encoder disc sits on each motor's inner shaft inside a pocket in the wall, and the LM393 slot sensor hangs under it.
-   A hex-pattern hood covers each motor (top, front, rear, and the outer side behind the wheel).
+   A hex-pattern hood covers each motor (top, front, rear, and the outer side behind the wheel). The disc slots in the
+   wall are left over from the old slot encoders and stay empty.
+   Encoders: a 6 × 2.5 mm diametric magnet sits in a printed cap glued on the centre of each wheel's outer face. An AS5600
+   module faces it 1.8 mm away (datasheet range 0.5-3 mm), screwed by its 4 corner holes (about 16 mm apart, check
+   yours) onto 2.5 mm standoffs on a separate sensor plate. The gap behind the module is for the jumper wires
+   soldered flat into its holes; they leave upward between the top standoffs. The plate's foot screws onto a beam
+   that runs forward from the hood top, in front of the tyre.
 2. **Layer 2 power deck**: 3S BMS, 12 V → 5 V buck, charger module. 10 mm M3 grid so module choice stays open. Rocker
    switch in the rear wall, battery leads come up through the rear slot.
 3. **Layer 3 logic deck**: a 70 × 90 mm perfboard carrying the ESP32-S3 N8R2, TB6612FNG and MPU6050. The USB-C ports
@@ -49,7 +54,7 @@ walls print without supports.
 
 Model figures (check_robot.py): body about 400 g plus 76 g of wheels. Centre of mass 42 mm above the axle and 0.3 mm
 behind it (lean -0.4°), so the PID does not hold a constant offset. Fall time constant about 98 ms. A non-wheel point
-touches the floor only past 17° forward (encoder sensor boards) and 25° backward (motor hoods).
+touches the floor only past 17° forward (encoder plates) and 25° backward (motor hoods).
 
 ## Printing (Bambu P1S, 0.4 nozzle, PLA Tough, textured PEI)
 
@@ -60,16 +65,15 @@ FreeCAD `build_robot.py` → `check_robot.py` → `export_stl.py` (print-oriente
 
 | Plate | Parts | Time | PLA |
 |---|---|---|---|
-| cdtp_1_frame_discs_x2_spacers_x2_layer2_layer3 | robot: layer-1 frame, 2 encoder discs, 2 encoder spacers, power deck, logic deck (everything needed to wire the electronics) | 5.5 h | 159 g |
-| cdtp_2_motor_hoods_x2_box_top_front_bumper | robot: both motor hoods, box top, docking bumper | 3.1 h | 107 g |
+| cdtp_1_frame_layer2_layer3 | robot: layer-1 frame, power deck, logic deck (everything needed to wire the electronics) | 5.4 h | 156 g |
+| cdtp_2_motor_hoods_x2_box_top_front_bumper | robot: both motor hoods, 2 magnet caps, 2 encoder plates, box top, docking bumper (2 plates) | 4.1 h | 134 g |
 | cdtp_3_station_panels_x6 | station: base, front, both side walls, back, top (Bambu splits it over 2 plates) | 5.2 h | 158 g |
 
 Settings: 0.20 mm layers, 4 walls, 20 % gyroid, 220 °C nozzle, 55 °C textured PEI. Supports are enabled on every plate
-(tree, auto, 40° threshold) and the slicer decides where; clear any support out of the nut slots, screw holes and the
-encoder disc slots before assembly. Keep the encoder discs black (don't paint them) so the slot sensor cannot see
-through.
+(tree, auto, 40° threshold) and the slicer decides where; clear any support out of the nut slots and screw holes before
+assembly.
 
-Print orientation (set in `export_stl.py`): frame tray down, discs flat with the hub up, decks and box top deck down,
+Print orientation (set in `export_stl.py`): frame tray down, magnet caps pocket up, encoder plates on their outer face, decks and box top deck down,
 hoods on their wall-side face, bumper upright; station base, side walls, back and top flat, front panel on its side.
 
 ## Charging station
@@ -114,7 +118,8 @@ hoods on their wall-side face, bumper upright; station base, side walls, back an
 | Qty | Part | Where |
 |---|---|---|
 | 4 | M3 × 30 socket head | motors: through the gearbox into the layer-1 wall, head on the wheel side |
-| 2 | M3 × 16 | encoder sensor PCB → spacer → layer-1 wall |
+| 8 | M3 × 8 self-tapping | AS5600 module → encoder plate standoffs (4 per side, heads on the magnet side) |
+| 4 | M3 × 10 self-tapping | encoder plate foot → hood beam (2 per side, slotted: slide the plate to set the gap) |
 | 4 | M3 × 12 | perfboard → layer-3 bosses |
 | 18 | M3 × 10 | layer 2 → layer 1 (4), layer 3 → layer-2 posts (4), layer 4 → layer-3 posts (4, heads sit flush), bumper (2), motor hoods (4) |
 | 32 | M3 hex nut | every screw above. Nuts slide into side slots or drop into hex pockets |
@@ -124,11 +129,14 @@ hoods on their wall-side face, bumper upright; station base, side walls, back an
 
 Assembly order:
 
-1. Layer 1: drop each encoder disc into its slot from the top (hub facing the battery bay), hold it centred, then slide
-   the motor sideways so its inner shaft goes through the wall hole and presses into the disc hub. Bolt the motor.
-   Mount the slot sensors underneath.
-2. Motor hoods → battery → layer 2 (screws from the top; it also closes the disc slots) → layer 3 (wire it first) →
-   layer 4 → bumper.
+1. Layer 1: bolt each motor to its wall. Press the wheel on, then glue the magnet cap centred on the wheel's outer face
+   (magnet in its pocket).
+2. Motor hoods: lower each from above (the beam passes in front of the tyre) and screw it to the wall (2.5 mm hex key).
+3. Encoder plates: solder the 4 wires flat into the module's VCC, GND, SDA and SCL holes (plus DIR to GND), screw the
+   module onto the plate, chip toward the magnet, then screw the plate's foot onto the beam end. Slide it in the slots
+   until the chip is about 2 mm from the magnet. To take a wheel off later: remove the 2 foot screws and lift the
+   plate away with the module still on it.
+4. Battery → layer 2 (screws from the top) → layer 3 (wire it first) → layer 4 → bumper.
 
 Insert each nut into its slot before the part above covers it.
 

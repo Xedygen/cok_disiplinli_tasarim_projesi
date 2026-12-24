@@ -13,11 +13,12 @@ OUT = "/home/xedygen/snap/freecad/common/cdtp/out"
 # object -> (file name, [(axis, degrees), ...] applied in order)
 PARTS = {
     "P_Layer1_Frame": ("layer1-frame", []),                                # tray down, as modelled
-    "P_EncoderDisc_R": ("encoder-disc", [(V(0, 1, 0), 90)]),               # flat, hub up
-    "P_EncoderSpacer_R": ("encoder-spacer", []),
+    "P_MagnetCap_R": ("magnet-cap", [(V(0, 1, 0), -90)]),                 # flat, magnet pocket up
     # hoods lie on the face that sits against the frame wall (the flange sticks up past the top plate)
     "P_MotorHood_R": ("motor-hood-right", [(V(0, 1, 0), -90)]),
     "P_MotorHood_L": ("motor-hood-left", [(V(0, 1, 0), 90)]),
+    "P_EncoderPlate_R": ("encoder-plate-right", [(V(0, 1, 0), 90)]),      # outer face down, standoffs + foot up
+    "P_EncoderPlate_L": ("encoder-plate-left", [(V(0, 1, 0), -90)]),
     "P_Layer2_PowerDeck": ("layer2-power-deck", []),                       # deck down, walls up
     "P_Layer3_LogicDeck": ("layer3-logic-deck", []),
     "P_Layer4_BoxTop": ("layer4-box-top", []),

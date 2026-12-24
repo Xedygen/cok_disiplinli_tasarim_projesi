@@ -18,14 +18,14 @@ OUT = os.path.join(HERE, "gcode")
 WORK = os.path.expanduser("~/.cache/cdtp-slice")   # the Bambu Studio flatpak can read $HOME but not /mnt
 
 # (file name, process, [(stl, copies)]) - all black PLA, so plates are merged. Plate 1 = everything needed to build
-# and wire the electronics (layer-1 frame with encoder discs/spacers, power deck, logic deck); plate 2 = covers:
+# and wire the electronics (layer-1 frame, power deck, logic deck); plate 2 = covers:
 # motor hoods, box top, docking bumper.
 JOBS = [
-    ("cdtp_1_frame_discs_x2_spacers_x2_layer2_layer3", "cdtp_decks",
-     [("layer1-frame", 1), ("encoder-disc", 2), ("encoder-spacer", 2), ("layer2-power-deck", 1),
+    ("cdtp_1_frame_layer2_layer3", "cdtp_decks",
+     [("layer1-frame", 1), ("layer2-power-deck", 1),
       ("layer3-logic-deck", 1)]),
     ("cdtp_2_motor_hoods_x2_box_top_front_bumper", "cdtp_decks",
-     [("motor-hood-right", 1), ("motor-hood-left", 1), ("layer4-box-top", 1), ("front-bumper", 1)]),
+     [("motor-hood-right", 1), ("motor-hood-left", 1), ("magnet-cap", 2), ("encoder-plate-right", 1), ("encoder-plate-left", 1), ("layer4-box-top", 1), ("front-bumper", 1)]),
     # charging station (build_station.py): six flat panels on one plate
     ("cdtp_3_station_panels_x6", "cdtp_decks",
      [("station-base", 1), ("station-front", 1), ("station-side-right", 1), ("station-side-left", 1),
