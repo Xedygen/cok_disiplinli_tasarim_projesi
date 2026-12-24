@@ -71,7 +71,7 @@ constexpr float LOOP_HZ = 200.0f;
 constexpr float FILTER_ALPHA = 0.999f;                        // complementary filter gyro weight while balancing:
                                                               // wheel acceleration must not pull the angle
 constexpr float FILTER_ALPHA_IDLE = 0.98f;                    // motors off: settle on the accelerometer fast
-constexpr float BALANCE_TRIM_DEG = -2.7f;                      // upright angle offset (model CoM lean), tune on robot
+constexpr float BALANCE_TRIM_DEG = 0.06f;                      // upright angle offset (CoM lean); set on the robot 2026-12-24, balanced well
 constexpr float FAULT_TILT_DEG = 40.0f;                       // cut motors past this
 constexpr float ARM_TILT_DEG = 3.0f;                          // start balancing once held this upright...
 constexpr float ARM_HOLD_S = 0.5f;                            // ...for this long
