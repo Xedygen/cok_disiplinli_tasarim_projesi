@@ -33,7 +33,7 @@ bool cal_req = false;
 volatile uint32_t loop_beat_ms = 0;   // watched by the console task: a stalled loop leaves the PWM on
 Tuning tune = {ANGLE_KP,         ANGLE_KI,     ANGLE_KD,       SPEED_KP,    SPEED_KI,
                BALANCE_TRIM_DEG, MAX_LEAN_DEG, MOTOR_DEADBAND, MOTOR_V_MAX, YAW_RATE_KP, FILTER_ALPHA,
-               MOTOR_KE,         MOTOR_R_OHM,  EMF_DIODE_V,    0};
+               MOTOR_KE,         MOTOR_R_OHM,  EMF_DIODE_V,    0,           SPEED_FROM_CMD_DEG, AUTO_TRIM_RATE};
 
 struct Sensors {
     ImuSample imu;      // last good sample
@@ -62,6 +62,7 @@ float t_arm = 0, t_beacon = 0, t_dock = 0, t_lost = 0, t_push = -1, t_move = 0, 
 bool dock_armed = true;   // cleared by a docking timeout or leaving the dock; the next glove command sets it
 int search_side = 1;
 uint32_t late_loops = 0;
+float u_avg = 0, auto_trim = 0;   // no encoders: mean motor command, found balance point
 
 // Speed is measured (encoders, or back-EMF with the loop switched on): close the speed loop and track x.
 bool v_measured() { return ENCODERS_FITTED || (EMF_FITTED && tn.vloop > 0.5f); }
@@ -146,6 +147,7 @@ void enter(Mode m, const Sensors &s) {
         if (!is_active(mode)) {
             angle_pid.reset();
             speed_pid.reset();
+            u_avg = auto_trim = 0;
         }
         if (m == MODE_BALANCING) tgt = {s.x, s.heading, 0, 0, 0};
     }
@@ -232,9 +234,20 @@ void dock_targets(const Sensors &s, float dt) {
 void balance(const Sensors &s, float dt) {
     // No measured speed: s.v is estimated from our own motor command, so feeding it back locks the motors on. Hold tilt 0
     // and move by leaning a little instead. ponytail: open-loop moves drift; fit encoders for a real speed loop.
-    float lean_sp = v_measured() ? speed_pid.update(tgt.v_sp - s.v, 0, dt) : tgt.v_sp * LEAN_PER_MPS;
+    float lean_sp;
+    if (v_measured()) {
+        lean_sp = speed_pid.update(tgt.v_sp - s.v, 0, dt);
+    } else {
+        // The 1 s mean of our own command stands in for wheel speed: lean back against it, and while standing still let
+        // its slow integral walk the balance point (auto-trim). ponytail: load changes the mean; encoders replace both.
+        if (mode == MODE_BALANCING && tgt.v_sp == 0)
+            auto_trim = clampf(auto_trim + tn.atrim * u_avg * dt, -AUTO_TRIM_MAX_DEG, AUTO_TRIM_MAX_DEG);
+        float u_move = tgt.v_sp / WHEEL_MPS_AT_FULL_CMD;     // mean command a commanded move needs
+        lean_sp = tgt.v_sp * LEAN_PER_MPS - tn.spdk * (u_avg - u_move) - auto_trim;
+    }
     lean_sp = clampf(lean_sp, -tn.max_lean, tn.max_lean) + tgt.lean_extra;
-    float u = angle_pid.update(s.tilt - lean_sp, s.imu.pitch_dps, dt);
+    float u = clampf(angle_pid.update(s.tilt - lean_sp, s.imu.pitch_dps, dt), -1, 1);
+    u_avg = lowpass(u_avg, u, dt, CMD_AVG_TAU_S);
     float turn = TURN_ENABLED ? tn.yaw_kp * (tgt.yaw_sp - s.imu.yaw_dps) : 0.0f;
     drive_set(clampf(u - turn, -1, 1), clampf(u + turn, -1, 1), s.vbat_fast);
 }
@@ -254,10 +267,11 @@ void apply_tuning() {
     tn = tune;
     portEXIT_CRITICAL(&mux);
     angle_pid.kp = tn.kp, angle_pid.ki = tn.ki, angle_pid.kd = tn.kd;
+    angle_pid.i_limit = ANGLE_I_MAX_CMD / (tn.ki > 0 ? tn.ki : 1);
     speed_pid.kp = tn.skp, speed_pid.ki = tn.ski;
     speed_pid.i_limit = tn.max_lean / (tn.ski > 0 ? tn.ski : 1);
     drive_set_limits(tn.deadband, tn.v_max);
-    imu_set_alpha(tn.alpha);
+    imu_set_alpha(is_active(mode) ? tn.alpha : FILTER_ALPHA_IDLE);
 }
 
 void step(float dt) {
@@ -311,7 +325,7 @@ void step(float dt) {
                     s.emf.emf_l, s.emf.emf_r, s.i_l, s.i_r, s.torque,
                     {s.imu.accel_raw[0], s.imu.accel_raw[1], s.imu.accel_raw[2]},
                     {s.imu.gyro_dps[0], s.imu.gyro_dps[1], s.imu.gyro_dps[2]},
-                    {s.ir_window[0], s.ir_window[1], s.ir_window[2]}, late_loops};
+                    {s.ir_window[0], s.ir_window[1], s.ir_window[2]}, late_loops, auto_trim};
     Telemetry t = {millis(), s.tilt, s.charging, battery_pct(s.vbat_slow, BATT_EMPTY_V, BATT_FULL_V), (uint8_t)mode,
                    last_cmd};
     portENTER_CRITICAL(&mux);

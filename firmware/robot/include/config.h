@@ -68,7 +68,9 @@ constexpr float MOTOR_DEADBAND = 0.04f;                       // duty below whic
 
 // ---- control loop ----
 constexpr float LOOP_HZ = 200.0f;
-constexpr float FILTER_ALPHA = 0.98f;                         // complementary filter, gyro weight
+constexpr float FILTER_ALPHA = 0.999f;                        // complementary filter gyro weight while balancing:
+                                                              // wheel acceleration must not pull the angle
+constexpr float FILTER_ALPHA_IDLE = 0.98f;                    // motors off: settle on the accelerometer fast
 constexpr float BALANCE_TRIM_DEG = -2.7f;                      // upright angle offset (model CoM lean), tune on robot
 constexpr float FAULT_TILT_DEG = 40.0f;                       // cut motors past this
 constexpr float ARM_TILT_DEG = 3.0f;                          // start balancing once held this upright...
@@ -78,9 +80,15 @@ constexpr float IMU_CAL_MAX_SPREAD_DPS = 4.0f;                // boot gyro calib
 constexpr float SPEED_WINDOW_S = 0.1f;                        // sliding window for encoder speed
 
 // Inner loop: tilt error -> duty
-constexpr float ANGLE_KP = 0.100f, ANGLE_KI = 0.0f, ANGLE_KD = 0.0015f;   // live-tuned 2026-12-24: low kd stops the ~11 Hz jiggle
+constexpr float ANGLE_KP = 0.100f, ANGLE_KI = 0.3f, ANGLE_KD = 0.0015f;
+constexpr float ANGLE_I_MAX_CMD = 0.4f;                         // most the I term may add to the motor command   // live-tuned 2026-12-24: low kd stops the ~11 Hz jiggle
 // Outer loop: wheel speed error -> tilt setpoint
 constexpr float SPEED_KP = 6.0f, SPEED_KI = 2.0f, MAX_LEAN_DEG = 8.0f;
+// No encoders: the mean motor command stands in for wheel speed
+constexpr float CMD_AVG_TAU_S = 1.0f;                         // averaging time of the motor command
+constexpr float SPEED_FROM_CMD_DEG = 7.0f;                    // lean back per unit mean command, deg
+constexpr float AUTO_TRIM_RATE = 1.0f;                        // balance point drift per unit mean command, deg/s
+constexpr float AUTO_TRIM_MAX_DEG = 4.0f;
 // Position: distance error -> speed setpoint
 constexpr float POS_KP = 1.2f, MAX_SPEED_MPS = 0.25f;
 // Heading: heading error -> yaw rate setpoint -> differential duty

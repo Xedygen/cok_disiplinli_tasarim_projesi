@@ -15,6 +15,7 @@ struct RobotDebug {
     float gyro_dps[3];
     uint16_t ir_window[3];   // edges per receiver in the last IR window
     uint32_t late_loops;     // loops that started more than 1.5 periods after the previous one
+    float auto_trim;         // balance point the robot found itself, deg (added to trim)
 };
 
 // Live tuning from the console (`tune`, `set`). Starts at the config.h values; a reboot restores them.
@@ -26,6 +27,7 @@ struct Tuning {
     float alpha;            // complementary filter gyro weight (FILTER_ALPHA)
     float ke, rm, vd;       // back-EMF V/(m/s), winding ohm, body diode V
     float vloop;            // 1 = speed loop on the back-EMF speed, 0 = hold tilt only
+    float spdk, atrim;      // no encoders: lean per mean command (deg), auto-trim rate (deg/s per command)
 };
 
 void robot_begin();              // starts the control task; call after imu_begin, drive_begin, link_begin

@@ -82,7 +82,7 @@
 <section>
   <h2>Ayarlar</h2>
   <div class="row"><label>Ağırlık merkezi (denge açısı, °)</label><input id="com" type="number" min="-20" max="20" step="0.1">
-    <button id="comNow">Şu anki açıyı al</button></div>
+    <button id="comNow">Şu anki açıyı al</button><small id="at"></small></div>
   <div id="params">Robottan değerler bekleniyor…</div>
   <div class="row"><button id="reload">Robottan yenile</button><button id="copy">config.h satırları</button></div>
   <textarea id="cfg" readonly hidden></textarea>
@@ -102,7 +102,7 @@
 const MODES = ["IDLE", "BALANCING", "MANUAL", "DOCKING", "DOCKED", "FAULT"];
 const CONFIG = { kp:"ANGLE_KP", ki:"ANGLE_KI", kd:"ANGLE_KD", skp:"SPEED_KP", ski:"SPEED_KI",
   trim:"BALANCE_TRIM_DEG", maxlean:"MAX_LEAN_DEG", deadband:"MOTOR_DEADBAND", vmax:"MOTOR_V_MAX",
-  yawkp:"YAW_RATE_KP", alpha:"FILTER_ALPHA", ke:"MOTOR_KE", rm:"MOTOR_R_OHM", vd:"EMF_DIODE_V", atrim:"AUTO_TRIM_RATE" };
+  yawkp:"YAW_RATE_KP", alpha:"FILTER_ALPHA", ke:"MOTOR_KE", rm:"MOTOR_R_OHM", vd:"EMF_DIODE_V", atrim:"AUTO_TRIM_RATE", spdk:"SPEED_FROM_CMD_DEG" };
 const N = 500;                                 // 10 s at 50 Hz
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const $ = id => document.getElementById(id);
@@ -129,7 +129,7 @@ function push(key, v) { const a = series[key]; a.push(v); if (a.length > N) a.sh
 
 function onImu(d) {
   last = d; lastAt = performance.now(); count++;
-  if (d.trim !== undefined) trim = d.trim;   // auto-trim moves it live
+  if (d.at !== undefined) $("at").textContent = `otomatik düzeltme ${d.at.toFixed(2)}°`;
   push("tilt", d.tilt); push("acc", d.accel_pitch - trim); push("filt", d.pitch - trim);
   push("pdps", d.pitch_dps); push("ydps", d.yaw_dps); push("u", d.u); push("v", d.v);
   if (d.emf) { push("el", d.emf[0]); push("er", d.emf[1]); push("il", d.i[0]); push("ir", d.i[1]); }
