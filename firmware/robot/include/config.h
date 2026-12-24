@@ -89,6 +89,9 @@ constexpr float CMD_AVG_TAU_S = 1.0f;                         // averaging time 
 constexpr float SPEED_FROM_CMD_DEG = 7.0f;                    // lean back per unit mean command, deg
 constexpr float AUTO_TRIM_RATE = 1.0f;                        // balance point drift per unit mean command, deg/s
 constexpr float AUTO_TRIM_MAX_DEG = 4.0f;
+constexpr float AUTO_TRIM_U_MAX = 0.3f;                       // trim learns only while |mean command| is below this (standing ~0.1)
+constexpr float SAT_U = 0.95f;                                // |motor command| counted as full
+constexpr float SAT_FAULT_S = 2.0f;                           // full command this long = lifted, wheels in the air -> FAULT
 // Position: distance error -> speed setpoint
 constexpr float POS_KP = 1.2f, MAX_SPEED_MPS = 0.25f;
 // Heading: heading error -> yaw rate setpoint -> differential duty

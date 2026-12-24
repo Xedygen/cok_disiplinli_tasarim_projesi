@@ -97,5 +97,24 @@ int main() {
     assert(fabsf(motor_duty(0.002f, 12, 12, 0.08f)) < 0.01f);                         // no jump at zero
 
     assert(near(wrap180(190), -170) && near(fabsf(wrap180(-540)), 180));   // ±180 are the same heading
+    // auto-trim: learns while standing, frozen while lifted (replay of the 2026-12-24 lift: u_avg -> -0.65 for 4 s)
+    float tr = 0;
+    for (int i = 0; i < 1000; i++) tr = auto_trim_step(tr, 1, 0.1f, 0.3f, 4, 0.005f);
+    assert(near(tr, 0.5f));                                       // 5 s at mean 0.1 -> +0.5 deg
+    float held = tr;
+    for (int i = 0; i < 800; i++) tr = auto_trim_step(tr, 1, -0.65f, 0.3f, 4, 0.005f);
+    assert(near(tr, held));                                       // lifted: no wind-up
+    for (int i = 0; i < 10000; i++) tr = auto_trim_step(tr, 1, 0.29f, 0.3f, 4, 0.005f);
+    assert(near(tr, 4));                                          // still clamped
+
+    SatGuard g;
+    bool trip = false;
+    for (int i = 0; i < 300; i++) trip |= g.update(i % 2 ? 1 : -1, 0.95f, 2, 0.005f);
+    assert(!trip);                                                // 1.5 s of bang-bang recovery: no trip
+    g.update(0.5f, 0.95f, 2, 0.005f);
+    assert(g.t == 0);                                             // any unsaturated loop resets
+    for (int i = 0; i < 390; i++) assert(!g.update(-1, 0.95f, 2, 0.005f));
+    for (int i = 0; i < 20; i++) trip |= g.update(-1, 0.95f, 2, 0.005f);
+    assert(trip);                                                 // ~2 s pinned: lifted
     puts("logic: all checks passed");
 }

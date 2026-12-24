@@ -136,6 +136,24 @@ inline bool arm_ready(bool imu_ok, float tilt, float arm_tilt, bool contact, flo
     return imu_ok && fabsf(tilt) < arm_tilt && !contact && vbat >= min_v;
 }
 
+// Auto-trim learns the balance point only while really standing: mean command small. A big mean command means the
+// robot is pushed, falling or held in the air (wheels free, the command no longer moves the body) and must not walk
+// the trim: on 2026-12-24 a hand lift wound it to the -4 deg limit and the robot lunged over when set down.
+inline float auto_trim_step(float trim, float rate, float u_avg, float u_max, float trim_max, float dt) {
+    if (fabsf(u_avg) > u_max) return trim;
+    return clampf(trim + rate * u_avg * dt, -trim_max, trim_max);
+}
+
+// Motor command pinned at full for this long while balancing = the wheels have no grip (picked up): cut the motors.
+// Real recoveries saturate for at most ~1.6 s (log 2026-12-24); a hand lift held it for 4.3 s at full power.
+struct SatGuard {
+    float t = 0;
+    bool update(float u, float u_sat, float limit_s, float dt) {
+        t = fabsf(u) >= u_sat ? t + dt : 0;
+        return t >= limit_s;
+    }
+};
+
 inline uint8_t battery_pct(float volts, float empty, float full) {
     return (uint8_t)lroundf(clampf((volts - empty) / (full - empty), 0, 1) * 100);
 }

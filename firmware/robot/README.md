@@ -109,7 +109,7 @@ phone app's IMU tab use it. Live parameters (`PARAMS` in `src/console.cpp`, defa
 | `alpha` | 0.5..0.9995 | complementary filter gyro weight while balancing (`FILTER_ALPHA_IDLE` when idle) |
 | `ke` `rm` `vd` `vloop` | | back-EMF speed estimate; `vloop` 1 = speed loop on that estimate |
 | `spdk` | 0..20 | **no encoders:** leans back by this many degrees per unit of mean motor command, so the robot stops running away |
-| `atrim` | 0..5 | **no encoders:** auto-trim rate. While balancing with no move command, the mean motor command slowly shifts the trim (clamped ±4°, shown as `at`) |
+| `atrim` | 0..5 | **no encoders:** auto-trim rate. While balancing with no move command, the mean motor command slowly shifts the trim (clamped ±4°, shown as `at`). Learns only while \|mean command\| < 0.3 (`AUTO_TRIM_U_MAX`), so a hand lift cannot wind it up. Full command for 2 s (`SAT_FAULT_S`) = lifted → FAULT, motors off |
 
 `spdk` and `atrim` follow the approach of a working encoder-less robot from another group: speed is inferred from the
 mean motor command (`u_avg`, 1 s low-pass), not measured. Tuning hints: fast shaking → lower `kd`; slow swinging →

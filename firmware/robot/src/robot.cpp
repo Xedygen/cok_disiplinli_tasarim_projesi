@@ -63,6 +63,8 @@ bool dock_armed = true;   // cleared by a docking timeout or leaving the dock; t
 int search_side = 1;
 uint32_t late_loops = 0;
 float u_avg = 0, auto_trim = 0;   // no encoders: mean motor command, found balance point
+SatGuard sat_guard;               // full command too long while balancing = lifted
+bool lifted = false;
 
 // Speed is measured (encoders, or back-EMF with the loop switched on): close the speed loop and track x.
 bool v_measured() { return ENCODERS_FITTED || (EMF_FITTED && tn.vloop > 0.5f); }
@@ -148,6 +150,8 @@ void enter(Mode m, const Sensors &s) {
             angle_pid.reset();
             speed_pid.reset();
             u_avg = auto_trim = 0;
+            sat_guard.t = 0;
+            lifted = false;
         }
         if (m == MODE_BALANCING) tgt = {s.x, s.heading, 0, 0, 0};
     }
@@ -241,13 +245,14 @@ void balance(const Sensors &s, float dt) {
         // The 1 s mean of our own command stands in for wheel speed: lean back against it, and while standing still let
         // its slow integral walk the balance point (auto-trim). ponytail: load changes the mean; encoders replace both.
         if (mode == MODE_BALANCING && tgt.v_sp == 0)
-            auto_trim = clampf(auto_trim + tn.atrim * u_avg * dt, -AUTO_TRIM_MAX_DEG, AUTO_TRIM_MAX_DEG);
+            auto_trim = auto_trim_step(auto_trim, tn.atrim, u_avg, AUTO_TRIM_U_MAX, AUTO_TRIM_MAX_DEG, dt);
         float u_move = tgt.v_sp / WHEEL_MPS_AT_FULL_CMD;     // mean command a commanded move needs
         lean_sp = tgt.v_sp * LEAN_PER_MPS - tn.spdk * (u_avg - u_move) - auto_trim;
     }
     lean_sp = clampf(lean_sp, -tn.max_lean, tn.max_lean) + tgt.lean_extra;
     float u = clampf(angle_pid.update(s.tilt - lean_sp, s.imu.pitch_dps, dt), -1, 1);
     u_avg = lowpass(u_avg, u, dt, CMD_AVG_TAU_S);
+    lifted = sat_guard.update(u, SAT_U, SAT_FAULT_S, dt);
     float turn = TURN_ENABLED ? tn.yaw_kp * (tgt.yaw_sp - s.imu.yaw_dps) : 0.0f;
     drive_set(clampf(u - turn, -1, 1), clampf(u + turn, -1, 1), s.vbat_fast);
 }
@@ -295,8 +300,8 @@ void step(float dt) {
         while (xQueueReceive(glove_cmds, &drop, 0) == pdTRUE) {}
         bench_step(s);
     } else {
-        if (is_active(mode) && (!s.imu_ok || fabsf(s.tilt) > FAULT_TILT_DEG))
-            mode = MODE_FAULT;                                   // fallen or IMU lost: cut motors
+        if (is_active(mode) && (!s.imu_ok || fabsf(s.tilt) > FAULT_TILT_DEG || lifted))
+            mode = MODE_FAULT;                                   // fallen, IMU lost or lifted: cut motors
         if (mode == MODE_IDLE || mode == MODE_FAULT) {
             bool ready = arm_ready(s.imu_ok, s.tilt, ARM_TILT_DEG, s.contact, s.vbat_slow, BATT_MIN_ARM_V);
             t_arm = ready ? t_arm + dt : 0;
