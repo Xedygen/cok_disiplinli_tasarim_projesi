@@ -81,6 +81,8 @@
 
 <section>
   <h2>Ayarlar</h2>
+  <div class="row"><label>Ağırlık merkezi (denge açısı, °)</label><input id="com" type="number" min="-20" max="20" step="0.1">
+    <button id="comNow">Şu anki açıyı al</button></div>
   <div id="params">Robottan değerler bekleniyor…</div>
   <div class="row"><button id="reload">Robottan yenile</button><button id="copy">config.h satırları</button></div>
   <textarea id="cfg" readonly hidden></textarea>
@@ -140,7 +142,7 @@ function onImu(d) {
 
 function showTune(list) {
   tune = list;
-  const t = list.find(p => p.n === "trim"); if (t) trim = t.v;
+  const t = list.find(p => p.n === "trim"); if (t) { trim = t.v; $("com").value = t.v; }
   const box = $("params"); box.textContent = "";
   for (const p of list) {
     const row = document.createElement("div"); row.className = "p";
@@ -162,6 +164,14 @@ function showTune(list) {
     box.appendChild(row);
   }
 }
+
+const setCom = v => {
+  v = Math.round(v * 100) / 100;
+  if (!(v >= -20 && v <= 20)) { log("! ağırlık merkezi -20..20° arası olmalı"); return; }
+  send(`set trim ${v}`); setTimeout(() => send("tunejson"), 250);
+};
+$("com").onchange = e => setCom(+e.target.value);
+$("comNow").onclick = () => last ? setCom(last.pitch) : log("! robottan veri yok");
 
 let tele = null, teleAt = -1e9;
 const es = new EventSource("/events");
