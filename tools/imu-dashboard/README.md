@@ -8,6 +8,9 @@ Live tuning page for the robot: tilt/rate/motor/IR charts, centre-of-mass trim, 
 1. **Robot power.** Battery on, USB cable out. Never have USB plugged in while the 5 V battery supply is on: it can
    burn the ESP32. USB only for flashing, with the battery off.
 2. **Join the robot's Wi-Fi** `CDTP-Robot` (not `CDTP-ROBOT`, that is another group's robot). The robot is `192.168.4.1`.
+   First time on a Linux PC: `./setup.sh` saves the Wi-Fi profile (password from
+   `firmware/robot/include/secrets.h`) and makes `~/cdtp-logs`. Then `nmcli -w 20 con up id CDTP-Robot`.
+   Other systems: join `CDTP-Robot` by hand with the `AP_PASSWORD` from that file.
 3. **Start the server** from this folder:
    ```sh
    python3 dashboard.py            # PC only: open http://localhost:8000
