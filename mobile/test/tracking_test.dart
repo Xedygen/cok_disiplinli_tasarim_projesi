@@ -216,6 +216,7 @@ void main() {
       distanceM: 0,
       headingChangeDeg: turn,
       direction: d,
+      boxOnBoard: true,
     );
     // Reaction time is checked separately (steps_and_reaction_test.dart).
     expect(

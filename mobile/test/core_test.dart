@@ -65,8 +65,25 @@ void main() {
 
   group('evaluation', () {
     test('static balance passes at 30 s with steady 1 Hz link', () {
-      final m = measure(start: t0, end: at(30), log: everySecond(30));
+      final m = measure(
+        start: t0,
+        end: at(30),
+        log: everySecond(30),
+        boxOnBoard: true,
+      );
       expect(evaluate(TestTask.staticBalance, m).passed, isTrue);
+    });
+
+    test('a dropped or unseen box fails the task (R-E-1)', () {
+      for (final box in [false, null]) {
+        final m = measure(
+          start: t0,
+          end: at(30),
+          log: everySecond(30),
+          boxOnBoard: box,
+        );
+        expect(evaluate(TestTask.staticBalance, m).passed, isFalse);
+      }
     });
 
     test('static balance fails when too short', () {
@@ -94,7 +111,13 @@ void main() {
         tel(3, mode: RobotMode.docked),
         tel(5, mode: RobotMode.docked, charging: true),
       ];
-      final m = measure(start: t0, end: at(6), log: log, atStation: true);
+      final m = measure(
+        start: t0,
+        end: at(6),
+        log: log,
+        atStation: true,
+        boxOnBoard: true,
+      );
       expect(m.chargeStartS, closeTo(3, 1e-9));
       expect(evaluate(TestTask.charging, m).passed, isTrue);
     });
@@ -116,6 +139,7 @@ void main() {
         log: [for (var i = 1; i <= 5; i++) tel(i.toDouble(), glove: i < 2 ? 0 : 1)],
         distanceM: d,
         direction: dir,
+        boxOnBoard: true,
         firstMotionAfter: (_) => at(2.8),
       );
       expect(

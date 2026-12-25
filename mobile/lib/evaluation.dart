@@ -180,7 +180,8 @@ class Verdict {
 }
 
 Verdict evaluate(TestTask task, Measurement m, {Direction? expected}) {
-  final checks = <Check>[_link(m), _balanced(m)];
+  // R-E-1: the box rides in every test and a dropped box fails it (R-D-8 load condition).
+  final checks = <Check>[_link(m), _balanced(m), _box(m)];
   switch (task) {
     case TestTask.staticBalance:
       final up = m.fallS ?? m.durationS;
@@ -204,7 +205,6 @@ Verdict evaluate(TestTask task, Measurement m, {Direction? expected}) {
     case TestTask.integrated:
       checks
         ..addAll(_steps(m))
-        ..add(_box(m))
         ..add(_chargeStart(m))
         ..add(_docked(m));
   }

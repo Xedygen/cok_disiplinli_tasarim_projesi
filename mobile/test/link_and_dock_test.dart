@@ -171,7 +171,13 @@ void main() {
     ).checks.firstWhere((c) => c.name == 'docked at station');
 
     test('passes at the station, leaning onto the pins, battery steady', () {
-      final m = measure(start: t0, end: at(7), log: dockLog(), atStation: true);
+      final m = measure(
+        start: t0,
+        end: at(7),
+        log: dockLog(),
+        atStation: true,
+        boxOnBoard: true,
+      );
       expect(m.dockedTiltDeg, 6);
       expect(m.batteryDropPct, -1);
       expect(docked(m).passed, isTrue);
@@ -227,7 +233,7 @@ void main() {
 
     test('a 31 s run without a fall passes static balance', () {
       final log = [for (var i = 1; i <= 31; i++) tel(i.toDouble())];
-      final m = measure(start: t0, end: at(31), log: log);
+      final m = measure(start: t0, end: at(31), log: log, boxOnBoard: true);
       expect(m.fallS, isNull);
       expect(evaluate(TestTask.staticBalance, m).passed, isTrue);
     });

@@ -52,7 +52,7 @@ press Connect.
 | R-D-5 | Camera tracking: position, motion state, direction | done (ArUco on the robot's front face + phone gravity, see L5); not yet tested with a printed marker |
 | R-D-6 | Docked judged from camera (robot next to station marker id 2) + docked tilt + charging + battery | done; tilt limit needs a real measurement |
 | R-D-7 | End Test button + auto-stop per task (30 s, robot stopped 3 s, charging started, 2 min limit) | done |
-| R-D-8 | Automatic pass/fail: duration ±2 s, distance 0.8-1.2 m, direction, final position, box on board | done |
+| R-D-8 | Automatic pass/fail: duration ±2 s, distance 0.8-1.2 m, direction, final position, box on board in every task (R-E-1) | done |
 | C5 | Integrated Task steps from the camera: 5 s start wait, about 1 m with a turn, 5 s wait at the target with the box | done; not yet tried with a real run |
 | R-B-4 | Robot Guidance: reaction time from the glove command (`glove_cmd`) to camera-seen motion, limit 2 s | done |
 | R-D-1 | Start Test disabled without telemetry or robot marker; warning when the phone is too far | done |
@@ -76,6 +76,8 @@ clean takes several minutes.
   check fails with "no new glove command seen".
 - **Integrated Task:** keep the target point more than 30 cm from the station marker. Stops next to the station count
   as docking, not as the target wait.
+- **Box marker in every task:** the box (marker id 1) must be seen on the robot in all four tasks, not only the
+  Integrated Task. A box never seen fails the run with "no load measurement", a box seen off the robot with "box lost".
 - **Phone placement:** on a stand, higher than the robot and looking down, within about 2 m, still when Start Test is
   pressed. The robot marker is on the robot's front face, so the phone must see the front for the whole run: ahead
   for forward/backward, front-left for a left turn, front-right for a right turn (docs/interfaces.md, L5).
