@@ -62,7 +62,8 @@ UDP to `192.168.4.1:4211`, one text command per datagram (bench console syntax, 
 - `tunejson` replies `{"tune":[{"n","v","lo","hi","d"},...]}`: every live parameter with its range.
 - `imu` frame fields: `t, mode, bench, ok, tilt, pitch` (tilt + trim), `accel_pitch, pitch_dps, yaw_dps, heading, u`
   (motor command −1..1), `v, x` (speed/position estimates), `vbat, emf[2], i[2], torque, acc[3], gyro[3], late`
-  (late control loops), `at` (auto-trim °), `rst` (reset reason), `bo` (brownouts since flash).
+  (late control loops), `at` (auto-trim °), `rst` (reset reason), `bo` (brownouts since flash), `irw` (IR edges per
+  window, left/centre/right), `irs` (edges that count as "beacon seen"), `dock` (dock contact closed).
 
 ## L3: Station ↔ Robot (docking + energy)
 

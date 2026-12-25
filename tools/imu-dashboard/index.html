@@ -21,7 +21,7 @@
            background:#242a33; color:var(--fg); cursor:pointer; width:100%; margin-top:6px; }
   button:hover { background:#2d3540; }
   #kill { background:var(--red); border-color:var(--red); font-weight:700; font-size:18px; padding:14px; }
-  #charts { display:grid; grid-template-rows:repeat(4,1fr); gap:10px; padding:0; background:none; }
+  #charts { display:grid; grid-template-rows:repeat(5,1fr); gap:10px; padding:0; background:none; }
   .chart { background:var(--panel); border-radius:8px; padding:8px; position:relative; min-height:0; }
   .chart canvas { width:100%; height:100%; display:block; }
   .legend { position:absolute; top:8px; left:12px; font-size:12px; }
@@ -77,6 +77,9 @@
   <div class="chart"><div class="legend"><i style="background:var(--a)"></i>EMF sol V
     <i style="background:var(--b)"></i>EMF sağ V <i style="background:var(--c)"></i>akım sol A
     <i style="background:var(--d)"></i>akım sağ A</div><canvas id="c4"></canvas></div>
+  <div class="chart"><div class="legend"><i style="background:var(--a)"></i>IR sol
+    <i style="background:var(--b)"></i>IR orta <i style="background:var(--c)"></i>IR sağ
+    <i style="background:var(--dim)"></i>görme eşiği (kenar / pencere)</div><canvas id="c5"></canvas></div>
 </section>
 
 <section>
@@ -107,7 +110,7 @@ const N = 500;                                 // 10 s at 50 Hz
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const $ = id => document.getElementById(id);
 
-const series = { tilt:[], acc:[], filt:[], pdps:[], ydps:[], u:[], v:[], el:[], er:[], il:[], ir:[] };
+const series = { tilt:[], acc:[], filt:[], pdps:[], ydps:[], u:[], v:[], el:[], er:[], il:[], ir:[], irl:[], irc:[], irr:[], irs:[] };
 let keRun = null, keValue = null;   // {side, t0, sum, n} while a calibration spin records
 let last = null, lastAt = 0, count = 0, hz = 0, trim = 0, tune = [];
 
@@ -133,6 +136,7 @@ function onImu(d) {
   push("tilt", d.tilt); push("acc", d.accel_pitch - trim); push("filt", d.pitch - trim);
   push("pdps", d.pitch_dps); push("ydps", d.yaw_dps); push("u", d.u); push("v", d.v);
   if (d.emf) { push("el", d.emf[0]); push("er", d.emf[1]); push("il", d.i[0]); push("ir", d.i[1]); }
+  if (d.irw) { push("irl", d.irw[0]); push("irc", d.irw[1]); push("irr", d.irw[2]); push("irs", d.irs); }
   if (keRun) {
     const age = performance.now() - keRun.t0;
     if (age > 300 && age < 10000) { keRun.sum += Math.abs(d.emf[keRun.side]); keRun.n++; }
@@ -204,6 +208,8 @@ function kv() {
     ["pitch hızı", f(d.pitch_dps) + " °/s"], ["yaw hızı", f(d.yaw_dps) + " °/s"], ["yön", f(d.heading, 1) + "°"],
     ["motor u", f(d.u, 3)], ["hız tahmini", f(d.v, 3) + " m/s"], ["konum tahmini", f(d.x, 3) + " m"],
     ["VBAT", f(d.vbat) + " V"],
+    ...(d.irw ? [["IR sol/orta/sağ", d.irw.map(n => (n >= d.irs ? "● " : "○ ") + String(n).padStart(3)).join("  ")],
+                 ["dock kontağı", d.dock ? "TEMAS" : "açık"]] : []),
     ...(d.emf ? [["EMF sol / sağ", f(d.emf[0]) + " / " + f(d.emf[1]) + " V"],
                  ["akım sol / sağ", f(d.i[0]) + " / " + f(d.i[1]) + " A"], ["tork", f(d.torque, 4) + " N·m"]] : []), ["ivme ham X/Y/Z", d.acc.map(a => String(a).padStart(7)).join("")],
     ["gyro X/Y/Z °/s", d.gyro.map(g => f(g, 1, 6)).join("")], ["geç döngü", d.late],
@@ -241,6 +247,7 @@ function draw(id, lines, fixed) {
   draw("c2", [["pdps", "--a"], ["ydps", "--b"]], 10);
   draw("c3", [["u", "--c"], ["v", "--d"]], 0.2);
   draw("c4", [["el", "--a"], ["er", "--b"], ["il", "--c"], ["ir", "--d"]], 0.5);
+  draw("c5", [["irs", "--dim"], ["irl", "--a"], ["irc", "--b"], ["irr", "--c"]], 0);
   requestAnimationFrame(frame);
 })();
 

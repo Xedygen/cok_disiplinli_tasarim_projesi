@@ -225,14 +225,16 @@ void stream_dashboard() {
     static uint32_t frames = 0;
     if (g_crash[0] && frames++ % 50 == 0) link_reply(g_crash, strlen(g_crash));   // 1 Hz, lands in the dashboard log
     RobotDebug d = robot_debug();
-    char buf[512];
+    char buf[640];
     int n = snprintf(buf, sizeof buf,
                      "{\"imu\":1,\"t\":%lu,\"mode\":%u,\"bench\":%d,\"ok\":%d,\"tilt\":%.3f,\"pitch\":%.3f,"
                      "\"accel_pitch\":%.3f,\"pitch_dps\":%.3f,\"yaw_dps\":%.3f,\"heading\":%.2f,\"u\":%.4f,"
-                     "\"v\":%.3f,\"x\":%.3f,\"vbat\":%.2f,\"emf\":[%.3f,%.3f],\"i\":[%.3f,%.3f],\"torque\":%.4f,\"acc\":[%d,%d,%d],\"gyro\":[%.2f,%.2f,%.2f],\"late\":%u,\"at\":%.2f,\"rst\":%d,\"bo\":%lu}",
+                     "\"v\":%.3f,\"x\":%.3f,\"vbat\":%.2f,\"emf\":[%.3f,%.3f],\"i\":[%.3f,%.3f],\"torque\":%.4f,\"acc\":[%d,%d,%d],\"gyro\":[%.2f,%.2f,%.2f],\"late\":%u,\"at\":%.2f,\"rst\":%d,\"bo\":%lu,"
+                     "\"irw\":[%u,%u,%u],\"irs\":%u,\"dock\":%d}",
                      (unsigned long)millis(), d.mode, d.bench, d.imu_ok, d.tilt, d.tilt + robot_tuning().trim,
                      d.accel_pitch, d.pitch_dps, d.yaw_dps, d.heading, d.u, d.v, d.x, d.vbat_fast, d.emf_l, d.emf_r, d.i_l, d.i_r, d.torque, d.accel_raw[0],
-                     d.accel_raw[1], d.accel_raw[2], d.gyro_dps[0], d.gyro_dps[1], d.gyro_dps[2], d.late_loops, d.auto_trim, g_reset_reason, (unsigned long)g_brownouts);
+                     d.accel_raw[1], d.accel_raw[2], d.gyro_dps[0], d.gyro_dps[1], d.gyro_dps[2], d.late_loops, d.auto_trim, g_reset_reason, (unsigned long)g_brownouts,
+                     d.ir_window[0], d.ir_window[1], d.ir_window[2], (unsigned)IR_SEEN_EDGES, d.contact);
     if (n > 0 && n < (int)sizeof buf) link_reply(buf, n);
 }
 
