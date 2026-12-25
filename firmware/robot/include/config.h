@@ -87,8 +87,8 @@ constexpr float SPEED_KP = 6.0f, SPEED_KI = 2.0f, MAX_LEAN_DEG = 8.0f;
 // No encoders: the mean motor command stands in for wheel speed
 constexpr float CMD_AVG_TAU_S = 1.0f;                         // averaging time of the motor command
 constexpr float SPEED_FROM_CMD_DEG = 7.0f;                    // lean back per unit mean command, deg
-constexpr float AUTO_TRIM_RATE = 1.0f;                        // balance point drift per unit mean command, deg/s
-constexpr float AUTO_TRIM_MAX_DEG = 4.0f;
+constexpr float AUTO_TRIM_RATE = 0.3f;                        // balance point drift per unit mean command, deg/s (1.0 ran away, 2026-12-25)
+constexpr float AUTO_TRIM_MAX_DEG = 1.5f;                     // most the auto-trim may move off the set trim, deg
 // Position: distance error -> speed setpoint
 constexpr float POS_KP = 1.2f, MAX_SPEED_MPS = 0.25f;
 // Heading: heading error -> yaw rate setpoint -> differential duty
