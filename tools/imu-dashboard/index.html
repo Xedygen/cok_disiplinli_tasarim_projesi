@@ -209,6 +209,7 @@ function kv() {
     ["motor u", f(d.u, 3)], ["hız tahmini", f(d.v, 3) + " m/s"], ["konum tahmini", f(d.x, 3) + " m"],
     ["VBAT", f(d.vbat) + " V"],
     ...(d.irw ? [["IR sol/orta/sağ", d.irw.map(n => (n >= d.irs ? "● " : "○ ") + String(n).padStart(3)).join("  ")],
+                 ...(d.irp ? [["IR pin seviyesi", d.irp.map(v => v ? "  1" : "  0").join("    ") + "   (boşta 1)"]] : []),
                  ["dock kontağı", d.dock ? "TEMAS" : "açık"]] : []),
     ...(d.emf ? [["EMF sol / sağ", f(d.emf[0]) + " / " + f(d.emf[1]) + " V"],
                  ["akım sol / sağ", f(d.i[0]) + " / " + f(d.i[1]) + " A"], ["tork", f(d.torque, 4) + " N·m"]] : []), ["ivme ham X/Y/Z", d.acc.map(a => String(a).padStart(7)).join("")],
